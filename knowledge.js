@@ -1,6 +1,8 @@
 export const CHEDPS_PROFILE = {
   brand: "Chedps AI",
   developer: "chedps",
+  fullName: "Hussein Said Omar",
+  nickname: "chedps",
   githubUser: "huskaa7",
   channels: {
     telegram: "https://t.me/chedps1",
@@ -184,7 +186,10 @@ export async function fetchLiveChedpsCatalog(fetchImpl = fetch) {
 
     const publicRepos = repos.filter((r) => {
       const n = String(r?.name || "").toLowerCase();
-      return n && !r.private && !n.includes("admin");
+      if (!n || r.private) return false;
+      if (n.includes("admin")) return false;
+      if (n === "chedps-ai" || n === "chedps-ai-" || n === "chedpsai" || n === "chedps_ai") return false;
+      return true;
     });
 
     const enriched = await Promise.all(
@@ -252,7 +257,8 @@ export function buildKnowledgeSummary(catalog = FALLBACK_GITHUB_REPOS) {
 
   return [
     "=== VERIFIED CHEDPS ECOSYSTEM DATA ===",
-    `Developer: ${CHEDPS_PROFILE.developer} (GitHub: @${CHEDPS_PROFILE.githubUser})`,
+    `Creator / Developer: ${CHEDPS_PROFILE.fullName} (Nickname: ${CHEDPS_PROFILE.nickname}, GitHub: @${CHEDPS_PROFILE.githubUser})`,
+    `If asked who created you or who chedps is, answer: ${CHEDPS_PROFILE.fullName}, known as ${CHEDPS_PROFILE.nickname} (@${CHEDPS_PROFILE.githubUser}).`,
     `Official Channels:`,
     `- Telegram: ${ch.telegram}`,
     `- GitHub: ${ch.github}`,
