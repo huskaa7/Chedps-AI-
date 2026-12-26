@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="so">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0a0c0e" />
+  <title>Chedps AI — Gaming Assistant, Modules &amp; APK</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" href="logo.png" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <img src="logo.png" alt="Chedps AI" class="logo" />
+        <div>
+          <div class="brand-title" id="headerAgentName">Chedps AI</div>
+          <div class="brand-sub" id="headerStatus">Loading ecosystem...</div>
+        </div>
+      </div>
+      <div class="top-actions">
+        <select id="langQuick" class="lang-select" aria-label="Language">
+          <option value="auto">AUTO</option>
+          <option value="so">SO</option>
+          <option value="en">EN</option>
+          <option value="ar">AR</option>
+        </select>
+      </div>
+    </header>
+
+    <!-- Due Reminder Banner (Personal Workspace) -->
+    <div id="dueBanner" class="due-banner hidden">
+      <div>
+        <div class="due-title" id="dueTitle">Reminder</div>
+        <div class="due-note" id="dueNote"></div>
+      </div>
+      <button id="btnDismissDue" class="btn btn-primary btn-sm">OK</button>
+    </div>
+
+    <div id="toast" class="toast hidden"></div>
+
+    <main class="main-area">
+      <!-- TAB 1: PUBLIC WORLDWIDE CHAT (Chedps AI) -->
+      <section id="tab-chat" class="tab-panel active">
+        <div class="mode-row">
+          <button type="button" class="mode-chip active" id="modePublic" data-mode="public">🌍 Chedps AI Chat</button>
+          <button type="button" class="mode-chip" id="modePersonal" data-mode="personal">🔐 Personal Agent</button>
+        </div>
+
+        <div id="setupBanner" class="setup-banner hidden">
+          <div>
+            <strong id="setupTitle">Connect Chedps AI</strong>
+            <div class="muted" id="setupText">Add <code>GEMINI_API_KEY</code> in Netlify Environment Variables for public worldwide chat, or add your personal key in <strong>Personal → Settings</strong>.</div>
+          </div>
+          <button id="btnGoSettings" class="btn btn-primary btn-sm">Setup</button>
+        </div>
+
+        <div class="quick-chips" id="quickChips">
+          <button class="chip" data-prompt="Where can I download ChedpsXTweaks APK v1.0.1 and what are its features?">APK v1.0.1</button>
+          <button class="chip" data-prompt="List all Chedps GitHub modules with their download links and explain each one.">All Modules</button>
+          <button class="chip" data-prompt="Which module helps with PUBG Mobile HDR + 120FPS and gyroscope fix?">PUBG HDR &amp; Gyro</button>
+          <button class="chip" data-prompt="Explain Non-Root vs Shizuku vs Root in ChedpsXTweaks.">Non-Root vs Root</button>
+          <button class="chip" data-prompt="Give me all official Chedps Telegram, TikTok, YouTube, and GitHub links.">Telegram &amp; Links</button>
+        </div>
+
+        <div id="chatMessages" class="chat-list"></div>
+
+        <form id="chatForm" class="chat-composer">
+          <button type="button" id="btnMic" class="icon-btn" title="Voice Input" aria-label="Voice Input">🎤</button>
+          <textarea id="chatInput" class="chat-input" rows="1" placeholder="Ask Chedps AI in any language (Somali, English, Arabic...)"></textarea>
+          <button type="submit" id="btnSend" class="btn btn-primary send-btn">Send</button>
+        </form>
+        <div class="chat-actions-row">
+          <span class="muted" id="chatHint">Knows ChedpsXTweaks APK, GitHub modules &amp; Telegram</span>
+          <button type="button" id="btnClearChat" class="link-btn danger">Clear Chat</button>
+        </div>
+      </section>
+
+      <!-- TAB 2: LIVE MODULES & APK CATALOG -->
+      <section id="tab-modules" class="tab-panel">
+        <div class="card hero-card">
+          <div class="row-between">
+            <div>
+              <span class="badge ok">FEATURED APK • v1.0.1</span>
+              <h2 class="hero-title">ChedpsXTweaks</h2>
+            </div>
+            <img src="logo.png" alt="ChedpsXTweaks" class="hero-logo" />
+          </div>
+          <p class="muted">Universal Android 7–17 Gaming Optimization APK (2.4 MB) — 35 Non-Root + 15 Root tweaks, 76 Pro Suite controls, Non-Root Modules, Top 20 Games, optional Shizuku, and 7 languages.</p>
+          <div class="mono-box" id="apkShaBox">SHA-256: 8f96ac7268ceee5509635612a467fd4d745b7c29e8c38e3ac7c53dd1e2dbbed6</div>
+          <div class="btn-group">
+            <a class="btn btn-primary" href="https://github.com/huskaa7/Chedps-X-tweaks/releases/download/v1.0.1/ChedpsXTweaks-v1.0.1.apk" target="_blank" rel="noopener">Download APK v1.0.1</a>
+            <a class="btn btn-secondary" href="https://github.com/huskaa7/Chedps-X-tweaks" target="_blank" rel="noopener">GitHub Page</a>
+            <button type="button" class="btn btn-secondary" id="btnAskAboutApk">Ask AI</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="row-between">
+            <div>
+              <h2>GitHub Modules &amp; Releases</h2>
+              <div class="muted" id="catalogMeta">Synced from @huskaa7</div>
+            </div>
+            <button type="button" id="btnRefreshCatalog" class="btn btn-secondary btn-sm">Refresh Live</button>
+          </div>
+          <div id="catalogList" class="item-list"></div>
+        </div>
+      </section>
+
+      <!-- TAB 3: TELEGRAM & CHANNELS -->
+      <section id="tab-channels" class="tab-panel">
+        <div class="card accent-card">
+          <h2>Official Chedps Channels</h2>
+          <p class="muted">Join the community for updates, new modules, gaming guides, and support worldwide.</p>
+          <div class="channel-grid">
+            <a class="channel-card" href="https://t.me/chedps1" target="_blank" rel="noopener">
+              <div class="ch-icon">✈️</div>
+              <div>
+                <div class="ch-title">Telegram Channel</div>
+                <div class="ch-url">t.me/chedps1</div>
+              </div>
+            </a>
+            <a class="channel-card" href="https://github.com/huskaa7" target="_blank" rel="noopener">
+              <div class="ch-icon">💻</div>
+              <div>
+                <div class="ch-title">GitHub (@huskaa7)</div>
+                <div class="ch-url">github.com/huskaa7</div>
+              </div>
+            </a>
+            <a class="channel-card" href="https://tiktok.com/@chedps" target="_blank" rel="noopener">
+              <div class="ch-icon">🎬</div>
+              <div>
+                <div class="ch-title">TikTok</div>
+                <div class="ch-url">tiktok.com/@chedps</div>
+              </div>
+            </a>
+            <a class="channel-card" href="https://youtube.com/@chedps" target="_blank" rel="noopener">
+              <div class="ch-icon">▶️</div>
+              <div>
+                <div class="ch-title">YouTube</div>
+                <div class="ch-url">youtube.com/@chedps</div>
+              </div>
+            </a>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Quick Setup Guide</h2>
+          <div class="faq-item">
+            <strong>Non-Root vs Shizuku vs Root</strong>
+            <p class="muted">ChedpsXTweaks works out of the box without root. Shizuku unlocks optional 1-tap system actions (animations, Game Mode, Private DNS, cache trim). Root (Magisk, KernelSU, APatch) unlocks the dedicated Root (15) tab and flashing .zip kernel/GPU/gyro modules.</p>
+          </div>
+          <div class="faq-item">
+            <strong>How to flash Root Modules (.zip)</strong>
+            <p class="muted">Download the module ZIP from the <strong>Modules</strong> tab → open Magisk, KernelSU, or APatch → Modules → Install from storage → Reboot. Disable the module in Safe Mode if your device ever misbehaves.</p>
+          </div>
+          <div class="faq-item">
+            <strong>Future Telegram Bot</strong>
+            <p class="muted">This site uses the same modular <code>knowledge.js</code> and serverless endpoint so you can connect a Telegram Bot webhook to the exact same Chedps AI knowledge base later.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: PERSONAL WORKSPACE (LOCAL-FIRST) -->
+      <section id="tab-personal" class="tab-panel">
+        <div class="card accent-card">
+          <div class="row-between">
+            <div>
+              <h2>Personal Workspace</h2>
+              <div class="muted">Private to this browser only (localStorage) — never shared with visitors.</div>
+            </div>
+            <button type="button" id="btnBriefingNow" class="btn btn-primary btn-sm">Daily Briefing</button>
+          </div>
+          <div class="subtabs">
+            <button type="button" class="chip active" data-ptab="tasks">Tasks (<span id="countTasks">0</span>)</button>
+            <button type="button" class="chip" data-ptab="schedule">Schedule &amp; Rem (<span id="countRem">0</span>)</button>
+            <button type="button" class="chip" data-ptab="notes">Notes</button>
+            <button type="button" class="chip" data-ptab="settings">Settings</button>
+          </div>
+        </div>
+
+        <!-- Personal Sub: Tasks -->
+        <div id="ptab-tasks" class="ptab-panel active">
+          <div class="card">
+            <h2>Add Task</h2>
+            <form id="taskForm" class="stack">
+              <input type="text" id="taskTitle" class="input" placeholder="e.g. Upload new module video..." required />
+              <div class="grid-3">
+                <select id="taskPriority" class="input">
+                  <option value="high">High</option>
+                  <option value="medium" selected>Medium</option>
+                  <option value="low">Low</option>
+                </select>
+                <input type="date" id="taskDueDate" class="input" />
+                <input type="text" id="taskCategory" class="input" placeholder="Category" value="Personal" />
+              </div>
+              <button type="submit" class="btn btn-primary">Add Task</button>
+            </form>
+            <div class="filter-row">
+              <button class="chip active" data-tfilter="pending">Active</button>
+              <button class="chip" data-tfilter="today">Today</button>
+              <button class="chip" data-tfilter="high">High</button>
+              <button class="chip" data-tfilter="done">Done</button>
+              <button class="chip" data-tfilter="all">All</button>
+            </div>
+            <div id="tasksList" class="item-list"></div>
+          </div>
+        </div>
+
+        <!-- Personal Sub: Schedule & Reminders -->
+        <div id="ptab-schedule" class="ptab-panel">
+          <div class="card">
+            <div class="row-between">
+              <h2>Reminders</h2>
+              <div class="btn-group">
+                <button type="button" id="btnEnableNotif" class="btn btn-secondary btn-sm">Alerts ON</button>
+                <button type="button" id="btnExportIcs" class="btn btn-secondary btn-sm">Export .ICS</button>
+              </div>
+            </div>
+            <form id="reminderForm" class="stack">
+              <input type="text" id="remTitle" class="input" placeholder="What to remind you about..." required />
+              <div class="grid-2">
+                <input type="datetime-local" id="remDateTime" class="input" required />
+                <input type="text" id="remNote" class="input" placeholder="Note (optional)" />
+              </div>
+              <button type="submit" class="btn btn-primary">Set Reminder</button>
+            </form>
+            <div id="remindersList" class="item-list"></div>
+          </div>
+
+          <div class="card">
+            <h2>Daily Schedule</h2>
+            <form id="scheduleForm" class="stack">
+              <input type="text" id="schTitle" class="input" placeholder="Event title..." required />
+              <div class="grid-3">
+                <input type="date" id="schDate" class="input" required />
+                <input type="time" id="schStart" class="input" value="09:00" required />
+                <input type="time" id="schEnd" class="input" value="10:00" />
+              </div>
+              <input type="text" id="schNote" class="input" placeholder="Details (optional)" />
+              <button type="submit" class="btn btn-primary">Add Event</button>
+            </form>
+            <div id="scheduleList" class="item-list"></div>
+          </div>
+        </div>
+
+        <!-- Personal Sub: Notes -->
+        <div id="ptab-notes" class="ptab-panel">
+          <div class="card">
+            <h2>Personal Notes</h2>
+            <form id="noteForm" class="stack">
+              <div class="grid-2">
+                <input type="text" id="noteTitle" class="input" placeholder="Title" required />
+                <input type="text" id="noteTag" class="input" placeholder="Tag" value="Idea" />
+              </div>
+              <textarea id="noteContent" class="input textarea" placeholder="Write your note or idea..." required></textarea>
+              <button type="submit" class="btn btn-primary">Save Note</button>
+            </form>
+            <input type="search" id="noteSearch" class="input" placeholder="Search notes..." />
+            <div id="notesList" class="item-list"></div>
+          </div>
+        </div>
+
+        <!-- Personal Sub: Settings -->
+        <div id="ptab-settings" class="ptab-panel">
+          <div class="card accent-card">
+            <h2>Personal Agent API Key (Optional)</h2>
+            <p class="muted">Public visitors chat through the secure Netlify server proxy (<code>GEMINI_API_KEY</code> env var). Entering a key here is stored <strong>only in your browser</strong> for Personal Agent tools (tasks, reminders, schedule, notes).</p>
+            <form id="settingsForm" class="stack">
+              <label class="field">
+                <span>Gemini API Key (<a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Get free key</a>)</span>
+                <input type="password" id="setApiKey" class="input" placeholder="AQ... or AIza..." autocomplete="off" />
+              </label>
+              <div class="grid-2">
+                <label class="field">
+                  <span>Model</span>
+                  <select id="setModel" class="input">
+                    <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (Recommended)</option>
+                    <option value="gemini-3.5-flash">gemini-3.5-flash</option>
+                    <option value="gemini-flash-latest">gemini-flash-latest</option>
+                    <option value="gemini-pro-latest">gemini-pro-latest</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>Owner Name</span>
+                  <input type="text" id="setOwnerName" class="input" placeholder="chedps" />
+                </label>
+              </div>
+              <label class="field">
+                <span>Custom Instructions</span>
+                <textarea id="setCustom" class="input textarea" placeholder="Extra personal preferences..."></textarea>
+              </label>
+              <label class="switch-row">
+                <div>
+                  <div class="row-title">Reminder Chime Sound</div>
+                  <div class="row-sub">Play sound when a reminder triggers</div>
+                </div>
+                <input type="checkbox" id="setSound" class="switch" />
+              </label>
+              <div class="btn-group">
+                <button type="submit" class="btn btn-primary">Save Settings</button>
+                <button type="button" id="btnTestApi" class="btn btn-secondary">Test Key</button>
+              </div>
+            </form>
+          </div>
+
+          <div class="card">
+            <h2>Backup &amp; Restore</h2>
+            <p class="muted">Backups never include your API key.</p>
+            <div class="btn-group">
+              <button type="button" id="btnExportJson" class="btn btn-secondary">Export JSON</button>
+              <label class="btn btn-secondary file-label">
+                Import JSON
+                <input type="file" id="importFile" accept=".json,application/json" hidden />
+              </label>
+              <button type="button" id="btnResetAll" class="btn btn-danger">Clear Data</button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Bottom Navigation -->
+    <nav class="bottom-nav">
+      <button class="nav-btn active" data-tab="chat">
+        <span class="nav-ico">🤖</span>
+        <span>Chedps AI</span>
+      </button>
+      <button class="nav-btn" data-tab="modules">
+        <span class="nav-ico">📦</span>
+        <span>Modules</span>
+      </button>
+      <button class="nav-btn" data-tab="channels">
+        <span class="nav-ico">✈️</span>
+        <span>Channels</span>
+      </button>
+      <button class="nav-btn" data-tab="personal">
+        <span class="nav-ico">⚙️</span>
+        <span>Personal</span>
+      </button>
+    </nav>
+  </div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
