@@ -3,8 +3,9 @@ import { FALLBACK_GITHUB_REPOS, fetchLiveChedpsCatalog, formatBytes } from "./kn
 const $ = (id) => document.getElementById(id);
 const PROXY_ENDPOINT = "/.netlify/functions/chedps-ai";
 const SESSION_KEY = "chedps_ai_session_id";
-const CHAT_KEY = "chedps_ai_public_chat_v2";
+const CHAT_KEY = "chedps_ai_chat_history_v1";
 const LANG_KEY = "chedps_ai_lang";
+const DISMISS_NOTICE_KEY = "chedps_ai_dismissed_notice";
 
 function getSessionId() {
   let id = localStorage.getItem(SESSION_KEY);
@@ -19,18 +20,28 @@ const sessionId = getSessionId();
 let catalog = [...FALLBACK_GITHUB_REPOS];
 let catalogMetaText = "Snapshot • tap Refresh Live for GitHub updates";
 let messages = [];
+let seenAdminReplyIds = new Set();
 let language = localStorage.getItem(LANG_KEY) || "auto";
 let sending = false;
+let currentNoticeKey = "";
+let isMaintenance = false;
 
 try {
-  const saved = JSON.parse(sessionStorage.getItem(CHAT_KEY) || "[]");
-  if (Array.isArray(saved)) messages = saved.slice(-40);
+  // Migrate from old sessionStorage once if localStorage is empty
+  const existing = localStorage.getItem(CHAT_KEY) || sessionStorage.getItem("chedps_ai_public_chat_v2");
+  const saved = JSON.parse(existing || "[]");
+  if (Array.isArray(saved)) {
+    messages = saved.slice(-80);
+    for (const m of messages) {
+      if (m.replyId) seenAdminReplyIds.add(m.replyId);
+    }
+  }
 } catch {
   messages = [];
 }
 
 function saveChat() {
-  sessionStorage.setItem(CHAT_KEY, JSON.stringify(messages.slice(-40)));
+  localStorage.setItem(CHAT_KEY, JSON.stringify(messages.slice(-80)));
 }
 
 function toast(msg) {
@@ -55,7 +66,6 @@ function safeHref(url) {
   return "#";
 }
 
-// Safely renders markdown headings, bold, code, [Label](url), raw URLs, and bullet lists
 function renderMarkdownSafe(text) {
   const lines = escapeHtml(text).split("\n");
   const out = [];
@@ -63,13 +73,11 @@ function renderMarkdownSafe(text) {
 
   function formatInline(line) {
     const placeholders = [];
-    // First convert markdown links [label](https://...) so raw-URL linker does not wrap inside href
     let s = line.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) => {
       const idx = placeholders.length;
       placeholders.push(`<a href="${safeHref(url)}" target="_blank" rel="noopener">${label}</a>`);
       return `\u0000LINK_${idx}\u0000`;
     });
-    // Convert remaining bare URLs
     s = s.replace(/(https?:\/\/[^\s<)"']+)/g, (rawUrl) => {
       const clean = rawUrl.replace(/[.,;!?]+$/, "");
       const tail = rawUrl.slice(clean.length);
@@ -110,6 +118,91 @@ function renderMarkdownSafe(text) {
 function switchTab(tabName) {
   document.querySelectorAll(".nav-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === tabName));
   document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === `tab-${tabName}`));
+}
+
+function openRequestModal(prefillType = "feature_update", prefillMsg = "") {
+  $("reqType").value = prefillType || "feature_update";
+  if (prefillMsg && !$("reqMessage").value.trim()) {
+    $("reqMessage").value = prefillMsg;
+  }
+  $("requestModal").classList.remove("hidden");
+}
+
+function closeRequestModal() {
+  $("requestModal").classList.add("hidden");
+}
+
+function applyControlState(control) {
+  if (!control || typeof control !== "object") return;
+  isMaintenance = Boolean(control.maintenanceMode);
+  $("maintenanceView").classList.toggle("hidden", !isMaintenance);
+  if (isMaintenance) {
+    $("maintenanceMessage").textContent = control.maintenanceMessage || "Chedps AI is temporarily under maintenance. Please check back shortly.";
+    $("headerStatus").textContent = "Maintenance Mode";
+  }
+
+  const hasNotice = Boolean(control.noticeEnabled) && (String(control.noticeTitle || "").trim() || String(control.noticeMessage || "").trim());
+  currentNoticeKey = `${control.updatedAtMs || ""}_${control.noticeTitle || ""}`;
+  const dismissed = localStorage.getItem(DISMISS_NOTICE_KEY);
+
+  if (hasNotice && dismissed !== currentNoticeKey) {
+    const banner = $("aiNoticeBanner");
+    banner.classList.remove("hidden", "info", "update", "alert");
+    banner.classList.add(control.noticeSeverity || "info");
+    $("aiNoticeTitle").textContent = control.noticeTitle || "Admin Notice";
+    $("aiNoticeText").textContent = control.noticeMessage || "";
+    const url = String(control.noticeUrl || "").trim();
+    const linkEl = $("aiNoticeLink");
+    if (/^https?:\/\//i.test(url)) {
+      linkEl.href = url;
+      linkEl.classList.remove("hidden");
+    } else {
+      linkEl.classList.add("hidden");
+    }
+  } else {
+    $("aiNoticeBanner").classList.add("hidden");
+  }
+}
+
+function mergeAdminReplies(replies) {
+  if (!Array.isArray(replies) || !replies.length) return false;
+  let added = false;
+  for (const r of replies) {
+    if (!r.id || seenAdminReplyIds.has(r.id)) continue;
+    seenAdminReplyIds.add(r.id);
+    messages.push({
+      role: "admin",
+      replyId: r.id,
+      text: r.text,
+      createdAtMs: Number(r.createdAtMs || Date.now())
+    });
+    added = true;
+  }
+  if (added) {
+    messages.sort((a, b) => Number(a.createdAtMs || 0) - Number(b.createdAtMs || 0));
+    saveChat();
+    renderChat();
+    toast("New reply from chedps (Admin)!");
+  }
+  return added;
+}
+
+async function pollServerState(forceFresh = false) {
+  try {
+    const qs = `sessionId=${encodeURIComponent(sessionId)}${forceFresh ? "&fresh=1" : ""}`;
+    const resp = await fetch(`${PROXY_ENDPOINT}?${qs}`, { method: "GET" });
+    if (!resp.ok) return;
+    const json = await resp.json().catch(() => ({}));
+    applyControlState(json.control);
+    if (!isMaintenance) {
+      $("headerStatus").textContent = json?.configured
+        ? "Online • Ready to help"
+        : "Offline • Maintenance";
+    }
+    mergeAdminReplies(json.adminReplies);
+  } catch {
+    if (!isMaintenance) $("headerStatus").textContent = "Online • Chedps AI";
+  }
 }
 
 function renderCatalog() {
@@ -175,32 +268,44 @@ function renderChat() {
       <div class="msg assistant">
         <div class="msg-body">
           <p><strong>Welcome to Chedps AI!</strong></p>
-          <p>Official assistant by <strong>Hussein Said Omar (chedps)</strong>. Ask me anything in <strong>Somali, English, Arabic, Hindi, Spanish, French, or any language</strong> about:</p>
+          <p>Official assistant by <strong>Hussein Said Omar (chedps)</strong>. Your conversation stays saved on this device when you return.</p>
           <ul>
             <li><strong>ChedpsXTweaks v1.0.1 APK</strong> (download, Shizuku, Non-Root &amp; Root)</li>
             <li><strong>All Chedps GitHub Modules</strong> (CHEDPS-TWEAKS, Thermal Controller, Gyro Fix, HDR+120FPS, Bullet Registration)</li>
-            <li><strong>Telegram &amp; Support:</strong> <a href="https://t.me/chedps1" target="_blank" rel="noopener">t.me/chedps1</a></li>
+            <li><strong>Updates / Features / Video Orders:</strong> Tell me what you need and I will forward it privately to the Admin.</li>
           </ul>
         </div>
       </div>`;
     return;
   }
   el.innerHTML = messages.map((m) => {
+    const isAdmin = m.role === "admin";
+    const cls = m.role === "user" ? "user" : isAdmin ? "admin" : "assistant";
+    const adminTag = isAdmin ? '<div class="admin-tag">ADMIN • chedps</div>' : "";
+    const reqCta = m.showRequestCta
+      ? `<div class="req-cta"><button type="button" class="btn btn-primary btn-sm" data-openreq="${escapeHtml(m.suggestedType || "feature_update")}">Send Request to Admin</button></div>`
+      : "";
     const time = m.createdAtMs
       ? new Date(m.createdAtMs).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
       : "";
     return `
-      <div class="msg ${m.role === "user" ? "user" : "assistant"}">
+      <div class="msg ${cls}">
+        ${adminTag}
         <div class="msg-body">${renderMarkdownSafe(m.text)}</div>
+        ${reqCta}
         ${time ? `<div class="msg-meta">${time}</div>` : ""}
       </div>`;
   }).join("");
+
+  el.querySelectorAll("[data-openreq]").forEach((btn) => {
+    btn.addEventListener("click", () => openRequestModal(btn.dataset.openreq));
+  });
   el.scrollTop = el.scrollHeight;
 }
 
 async function sendMessage(text) {
   const clean = String(text || "").trim();
-  if (!clean || sending) return;
+  if (!clean || sending || isMaintenance) return;
 
   sending = true;
   $("btnSend").disabled = true;
@@ -219,7 +324,7 @@ async function sendMessage(text) {
 
   try {
     const history = messages.slice(0, -1).slice(-12).map((m) => ({
-      role: m.role === "assistant" ? "assistant" : "user",
+      role: m.role === "user" ? "user" : "assistant",
       text: String(m.text || "").slice(0, 1500)
     }));
     const resp = await fetch(PROXY_ENDPOINT, {
@@ -233,18 +338,24 @@ async function sendMessage(text) {
       })
     });
     const json = await resp.json().catch(() => ({}));
+    if (resp.status === 503 && json?.error === "MAINTENANCE") {
+      applyControlState({ maintenanceMode: true, maintenanceMessage: json.message });
+      return;
+    }
     if (!resp.ok) {
       throw new Error(json?.message || json?.error || `HTTP ${resp.status}`);
     }
     messages.push({
       role: "assistant",
       text: json.reply || "No reply returned.",
+      showRequestCta: Boolean(json.openRequestForm),
+      suggestedType: json.suggestedType || "feature_update",
       createdAtMs: Date.now()
     });
   } catch (err) {
     messages.push({
       role: "assistant",
-      text: `${err.message}\n\nSupport: [t.me/chedps1](https://t.me/chedps1)`,
+      text: `${err.message}\n\nCommunity support: [t.me/chedps1](https://t.me/chedps1)`,
       createdAtMs: Date.now()
     });
   } finally {
@@ -252,6 +363,46 @@ async function sendMessage(text) {
     sending = false;
     $("btnSend").disabled = false;
     renderChat();
+  }
+}
+
+async function submitClientRequest(e) {
+  e.preventDefault();
+  const btn = $("btnSubmitReq");
+  btn.disabled = true;
+  try {
+    const payload = {
+      action: "submit_request",
+      sessionId,
+      language,
+      reqType: $("reqType").value,
+      name: $("reqName").value.trim(),
+      contact: $("reqContact").value.trim(),
+      message: $("reqMessage").value.trim()
+    };
+    const resp = await fetch(PROXY_ENDPOINT, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    const json = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(json?.message || json?.error || `HTTP ${resp.status}`);
+
+    $("reqMessage").value = "";
+    closeRequestModal();
+    messages.push({
+      role: "assistant",
+      text: "Your request has been sent privately to **Hussein Said Omar (chedps)**. The admin will review it and contact you soon.",
+      createdAtMs: Date.now()
+    });
+    saveChat();
+    renderChat();
+    switchTab("chat");
+    toast("Request sent privately to Admin!");
+  } catch (err) {
+    toast("Failed: " + err.message);
+  } finally {
+    btn.disabled = false;
   }
 }
 
@@ -299,9 +450,23 @@ function bindEvents() {
     sendMessage("Tell me all features of ChedpsXTweaks v1.0.1 APK, SHA-256, and give me the download link.");
   });
   $("btnRefreshCatalog").addEventListener("click", () => refreshLiveCatalog(true));
-  $("quickChips").querySelectorAll(".chip").forEach((c) => {
+  $("quickChips").querySelectorAll("[data-prompt]").forEach((c) => {
     c.addEventListener("click", () => sendMessage(c.dataset.prompt));
   });
+  $("btnOpenReqChip").addEventListener("click", () => openRequestModal("feature_update"));
+  $("btnOpenReqChannels").addEventListener("click", () => openRequestModal("direct_help"));
+  $("btnCloseReq").addEventListener("click", closeRequestModal);
+  $("requestModal").addEventListener("click", (e) => {
+    if (e.target === $("requestModal")) closeRequestModal();
+  });
+  $("requestForm").addEventListener("submit", submitClientRequest);
+
+  $("btnDismissNotice").addEventListener("click", () => {
+    localStorage.setItem(DISMISS_NOTICE_KEY, currentNoticeKey);
+    $("aiNoticeBanner").classList.add("hidden");
+  });
+  $("btnRetryMaint").addEventListener("click", () => pollServerState(true));
+
   $("btnClearChat").addEventListener("click", () => {
     messages = [];
     saveChat();
@@ -332,15 +497,8 @@ async function boot() {
   renderChat();
   bindEvents();
   refreshLiveCatalog(false);
-  try {
-    const resp = await fetch(PROXY_ENDPOINT, { method: "GET" });
-    const json = await resp.json().catch(() => ({}));
-    $("headerStatus").textContent = json?.configured
-      ? "Online • Ready to help"
-      : "Offline • Maintenance";
-  } catch {
-    $("headerStatus").textContent = "Online • Chedps AI";
-  }
+  await pollServerState(true);
+  setInterval(() => pollServerState(false), 20_000);
 }
 
 boot();
