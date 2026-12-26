@@ -30,7 +30,66 @@
       </div>
     </header>
 
+    <!-- Admin Notice Banner for Chedps AI -->
+    <div id="aiNoticeBanner" class="ai-notice hidden">
+      <div class="ai-notice-body">
+        <div class="ai-notice-title" id="aiNoticeTitle">Notice</div>
+        <div class="ai-notice-text" id="aiNoticeText"></div>
+        <a id="aiNoticeLink" class="ai-notice-link hidden" target="_blank" rel="noopener">Open Link</a>
+      </div>
+      <button type="button" id="btnDismissNotice" class="icon-close" aria-label="Dismiss">×</button>
+    </div>
+
     <div id="toast" class="toast hidden"></div>
+
+    <!-- AI Maintenance Overlay -->
+    <div id="maintenanceView" class="maint-overlay hidden">
+      <div class="maint-card">
+        <img src="chedps-ai-logo.jpg" alt="Chedps AI" class="maint-logo" />
+        <div class="maint-badge">MAINTENANCE MODE</div>
+        <h2>Chedps AI is Temporarily Paused</h2>
+        <p class="muted" id="maintenanceMessage">Chedps AI is temporarily under maintenance. Please check back shortly.</p>
+        <div class="btn-group maint-actions">
+          <button type="button" id="btnRetryMaint" class="btn btn-primary">Check Again</button>
+          <a class="btn btn-secondary" href="https://t.me/chedps1" target="_blank" rel="noopener">Telegram Updates</a>
+        </div>
+      </div>
+    </div>
+
+    <!-- Send Request / Order Envelope Modal -->
+    <div id="requestModal" class="modal-backdrop hidden">
+      <div class="modal-card">
+        <div class="row-between">
+          <h2>Send Request to Admin</h2>
+          <button type="button" id="btnCloseReq" class="icon-close" aria-label="Close">×</button>
+        </div>
+        <p class="muted">Your request goes directly to <strong>Hussein Said Omar (chedps)</strong> privately. Leave your WhatsApp or Telegram so the admin can contact you.</p>
+        <form id="requestForm" class="stack">
+          <label class="field">
+            <span>Request Type</span>
+            <select id="reqType" class="input">
+              <option value="feature_update">APK / Module Update or New Feature</option>
+              <option value="order_video">Video Editing / Custom Order</option>
+              <option value="direct_help">Private Help / Business Deal</option>
+              <option value="general">Other Message</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Your Name</span>
+            <input type="text" id="reqName" class="input" placeholder="e.g. Mohamed" maxlength="80" />
+          </label>
+          <label class="field">
+            <span>WhatsApp or Telegram (@username / phone) *</span>
+            <input type="text" id="reqContact" class="input" placeholder="e.g. +252... or @username" required maxlength="100" />
+          </label>
+          <label class="field">
+            <span>Details *</span>
+            <textarea id="reqMessage" class="input textarea" placeholder="Describe the update, feature, video order, or help you need..." required maxlength="1500"></textarea>
+          </label>
+          <button type="submit" id="btnSubmitReq" class="btn btn-primary">Send Privately to Admin</button>
+        </form>
+      </div>
+    </div>
 
     <main class="main-area">
       <!-- TAB 1: PUBLIC WORLDWIDE CHAT (Chedps AI) -->
@@ -40,7 +99,7 @@
           <button class="chip" data-prompt="List all Chedps GitHub modules with their download links and explain each one.">All Modules</button>
           <button class="chip" data-prompt="Which module helps with PUBG Mobile HDR + 120FPS and gyroscope fix?">PUBG HDR &amp; Gyro</button>
           <button class="chip" data-prompt="Explain Non-Root vs Shizuku vs Root in ChedpsXTweaks.">Non-Root vs Root</button>
-          <button class="chip" data-prompt="Who created Chedps AI and give me all official Telegram, TikTok, YouTube, and GitHub links.">Creator &amp; Links</button>
+          <button class="chip chip-accent" id="btnOpenReqChip" type="button">Request / Order</button>
         </div>
 
         <div id="chatMessages" class="chat-list"></div>
@@ -51,7 +110,7 @@
           <button type="submit" id="btnSend" class="btn btn-primary send-btn">Send</button>
         </form>
         <div class="chat-actions-row">
-          <span class="muted">Official ChedpsXTweaks &amp; Modules Assistant</span>
+          <span class="muted">Saved on this device • Official Chedps AI</span>
           <button type="button" id="btnClearChat" class="link-btn danger">Clear Chat</button>
         </div>
       </section>
@@ -122,6 +181,7 @@
               </div>
             </a>
           </div>
+          <button type="button" id="btnOpenReqChannels" class="btn btn-primary">Send Private Request / Order to Admin</button>
         </div>
 
         <div class="card">
@@ -138,7 +198,7 @@
       </section>
     </main>
 
-    <!-- Clean 3-Tab Public Bottom Navigation (NO Admin / NO Settings exposed) -->
+    <!-- Clean 3-Tab Public Bottom Navigation -->
     <nav class="bottom-nav bottom-nav-3">
       <button class="nav-btn active" data-tab="chat">
         <span class="nav-ico">🤖</span>
