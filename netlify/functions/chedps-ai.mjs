@@ -73,7 +73,8 @@ export async function handler(event) {
   }
 
   if (event.httpMethod === "GET") {
-    const configured = Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim());
+    const rawKey = (process.env.GEMINI_API_KEY || process.env.GEMINI_API_Key || "").trim();
+    const configured = Boolean(rawKey);
     return {
       statusCode: 200,
       headers,
@@ -90,7 +91,7 @@ export async function handler(event) {
     return { statusCode: 405, headers, body: JSON.stringify({ error: "Method not allowed" }) };
   }
 
-  const apiKey = (process.env.GEMINI_API_KEY || "").trim();
+  const apiKey = (process.env.GEMINI_API_KEY || process.env.GEMINI_API_Key || "").trim();
   if (!apiKey) {
     return {
       statusCode: 503,
