@@ -191,8 +191,11 @@ a:hover { text-decoration: underline; }
 }
 .msg-body p + p { margin-top: 6px; }
 .msg-body ul { padding-left: 18px; margin-top: 4px; }
+.msg-body li + li { margin-top: 4px; }
 .msg-body code { background: var(--bg); color: var(--green-bright); padding: 1px 5px; border-radius: 5px; font-size: 12px; }
 .msg-body a { color: var(--green-bright); text-decoration: underline; word-break: break-all; }
+.md-heading { font-weight: 800; color: var(--green-bright); font-size: 14px; margin: 8px 0 4px; }
+.md-hr { border: none; border-top: 1px solid var(--border); margin: 8px 0; }
 
 .chat-composer {
   display: flex;
@@ -407,6 +410,9 @@ code { background: var(--bg); color: var(--green-bright); padding: 1px 5px; bord
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+}
+.bottom-nav-3 {
+  grid-template-columns: repeat(3, 1fr);
 }
 .nav-btn {
   background: transparent;
