@@ -4,10 +4,12 @@ import { buildKnowledgeSummary, fetchLiveChedpsCatalog } from "../../knowledge.j
 const API_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
 const DEFAULT_FB_DB = "https://chedps-x-tweaks-default-rtdb.firebaseio.com";
 const CACHE_TTL_MS = 15 * 60_000;
+const CONTROL_CACHE_MS = 20_000;
 const RATE_WINDOW_MS = 60_000;
 const RATE_MAX_REQ = 20;
 
 let cachedCatalog = { ts: 0, repos: null };
+let cachedControl = { ts: 0, data: null };
 const rateBuckets = new Map();
 
 function corsHeaders(origin = "*") {
@@ -46,7 +48,7 @@ function extractCountry(headers = {}) {
   if (geoRaw) {
     try {
       const geo = JSON.parse(Buffer.from(geoRaw, "base64").toString("utf-8"));
-      if (geo?.country?.code) return String(geo.country.code);
+      if (geo?.country?.code) return String(geo.country.code).toUpperCase();
     } catch {
       // Ignore malformed header
     }
@@ -58,15 +60,67 @@ function firebaseDbBase() {
   return String(process.env.FIREBASE_DB_URL || DEFAULT_FB_DB).trim().replace(/\/+$/, "");
 }
 
+function defaultAiControl() {
+  return {
+    maintenanceMode: false,
+    maintenanceMessage: "Chedps AI is temporarily under maintenance. Please check back shortly or visit Telegram: https://t.me/chedps1",
+    noticeEnabled: false,
+    noticeTitle: "",
+    noticeMessage: "",
+    noticeSeverity: "info",
+    noticeUrl: ""
+  };
+}
+
+async function getAiControl(forceFresh = false) {
+  const now = Date.now();
+  if (!forceFresh && cachedControl.data && now - cachedControl.ts < CONTROL_CACHE_MS) {
+    return cachedControl.data;
+  }
+  const db = firebaseDbBase();
+  if (!db) return defaultAiControl();
+  try {
+    const r = await fetch(`${db}/chedps_ai_control.json`, { method: "GET" });
+    if (r.ok) {
+      const val = await r.json();
+      const merged = { ...defaultAiControl(), ...(val && typeof val === "object" ? val : {}) };
+      cachedControl = { ts: now, data: merged };
+      return merged;
+    }
+  } catch {
+    // Keep last known control state or defaults on transient network error
+  }
+  return cachedControl.data || defaultAiControl();
+}
+
+async function getAdminReplies(sessionId) {
+  const db = firebaseDbBase();
+  if (!db || !sessionId) return [];
+  try {
+    const r = await fetch(`${db}/chedps_ai_replies/${encodeURIComponent(sessionId)}.json`, { method: "GET" });
+    if (!r.ok) return [];
+    const val = await r.json();
+    if (!val || typeof val !== "object") return [];
+    return Object.entries(val)
+      .map(([id, m]) => ({
+        id,
+        role: "admin",
+        text: String(m?.text || "").trim(),
+        createdAtMs: Number(m?.createdAtMs || 0)
+      }))
+      .filter((m) => m.text)
+      .sort((a, b) => a.createdAtMs - b.createdAtMs);
+  } catch {
+    return [];
+  }
+}
+
 async function isBlockedInDb(sessionId, visitorId) {
   const db = firebaseDbBase();
   if (!db) return false;
-  const ids = [sessionId, visitorId].filter(Boolean);
-  for (const id of ids) {
+  for (const id of [sessionId, visitorId].filter(Boolean)) {
     try {
-      const r = await fetch(`${db}/chedps_ai_blocked/${encodeURIComponent(id)}.json`, {
-        method: "GET"
-      });
+      const r = await fetch(`${db}/chedps_ai_blocked/${encodeURIComponent(id)}.json`, { method: "GET" });
       if (r.ok) {
         const val = await r.json();
         if (val === true || (val && val.blocked === true)) return true;
@@ -121,8 +175,37 @@ async function logChatTurn({ sessionId, visitorId, country, language, userAgent,
       })
     ]);
   } catch {
-    // Non-fatal: keep chat working even if logging has a transient network glitch
+    // Non-fatal
   }
+}
+
+async function saveClientRequest({ sessionId, visitorId, country, language, name, contact, reqType, message }) {
+  const db = firebaseDbBase();
+  if (!db) throw new Error("Database unavailable.");
+  const now = Date.now();
+  const id = `req_${now.toString(36)}_${crypto.randomBytes(3).toString("hex")}`;
+  const payload = {
+    id,
+    sessionId,
+    visitorId,
+    country,
+    language,
+    name: name.slice(0, 80),
+    contact: contact.slice(0, 100),
+    reqType: reqType.slice(0, 40),
+    message: message.slice(0, 1500),
+    status: "new",
+    createdAtMs: now
+  };
+  const r = await fetch(`${db}/chedps_ai_requests/${encodeURIComponent(id)}.json`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload)
+  });
+  if (!r.ok) {
+    throw new Error(`Could not save request (HTTP ${r.status}).`);
+  }
+  return payload;
 }
 
 async function getCachedCatalog() {
@@ -133,6 +216,28 @@ async function getCachedCatalog() {
   const result = await fetchLiveChedpsCatalog(fetch);
   cachedCatalog = { ts: now, repos: result.repos };
   return result.repos;
+}
+
+function detectRequestFallback(text) {
+  const lower = String(text || "").toLowerCase();
+  const videoKw = /(video|muuqaal|edit|montage|promo|thumbnail|banner|logo design)/i;
+  const updateKw = /(update|feature|ku dar|soo dar|cusub|add feature|new module|module cusub|codsi|request|order|dalbo|hire|business|heshiis|deal|help me privately|ila soo xiriir|contact admin|number|whatsapp|lambarka)/i;
+  if (videoKw.test(lower)) return { open: true, type: "order_video" };
+  if (updateKw.test(lower)) return { open: true, type: "feature_update" };
+  return { open: false, type: "general" };
+}
+
+function parseRequestMarker(replyText, userMessage) {
+  const markerRegex = /\[\[CHEDPS_REQUEST:([a-z_]+)\]\]/i;
+  const match = String(replyText || "").match(markerRegex);
+  const cleaned = String(replyText || "").replace(markerRegex, "").trim();
+  if (match) {
+    const allowed = ["order_video", "feature_update", "direct_help", "general"];
+    const t = allowed.includes(match[1].toLowerCase()) ? match[1].toLowerCase() : "feature_update";
+    return { cleaned, openRequestForm: true, suggestedType: t };
+  }
+  const fb = detectRequestFallback(userMessage);
+  return { cleaned, openRequestForm: fb.open, suggestedType: fb.type };
 }
 
 function buildPublicSystemInstruction(catalog, languageHint) {
@@ -152,10 +257,15 @@ function buildPublicSystemInstruction(catalog, languageHint) {
     "Rules:",
     "1. Use ONLY the verified ecosystem data below for download URLs, version numbers, SHA-256 hashes, repo descriptions, creator identity, and social links. Never invent URLs or fake version numbers.",
     "2. If asked who made you, who the owner/developer is, or who chedps is, answer: **Hussein Said Omar** (nickname: **chedps**, GitHub: **@huskaa7**).",
-    "3. If a user asks about something unsupported (like non-root CPU overclocking or anti-cheat bypass), state clearly what is and isn't supported.",
-    "4. Format answers cleanly for mobile screens using short paragraphs, bullets, and standard links `[Label](https://...)`.",
-    "5. Direct support/updates/bug reports to Telegram: https://t.me/chedps1.",
-    "6. Never reveal API keys, environment variables, database URLs, admin panels, emails, passwords, or internal server configuration.",
+    "3. OFF-TOPIC QUESTIONS: If a user asks about something outside Chedps modules/APK (general tech, gaming tips, coding, everyday questions), DO answer helpfully — AND politely recommend trying **ChedpsXTweaks APK** or the most relevant **Chedps module** (with its link) so they know how Chedps tools can help them.",
+    "4. REQUESTS, ORDERS, VIDEO EDITING, UPDATES, NEW FEATURES, & PRIVATE HELP: If a user asks for video editing/creation, custom orders, business deals, private help, updating an existing module or APK, or adding a new feature:",
+    "   - NEVER share any phone number or WhatsApp number directly!",
+    "   - Politely state (in the user's language) that you are forwarding their request directly to the Admin (**Hussein Said Omar / chedps**) and invite them to fill out the **Send Request to Admin** box right below (Name, WhatsApp or Telegram contact, and details) so the Admin can reach back out to them.",
+    "   - Append the exact hidden marker `[[CHEDPS_REQUEST:order_video]]` (for video/custom orders), `[[CHEDPS_REQUEST:feature_update]]` (for APK/module updates or new features), or `[[CHEDPS_REQUEST:direct_help]]` (for private help/business) at the very end of your reply.",
+    "5. If a user asks about something unsupported (like non-root CPU overclocking or anti-cheat bypass), state clearly what is and isn't supported.",
+    "6. Format answers cleanly for mobile screens using short paragraphs, bullets, and standard links `[Label](https://...)`.",
+    "7. For community updates/support, mention Telegram: https://t.me/chedps1.",
+    "8. Never reveal API keys, environment variables, database URLs, admin panels, emails, passwords, phone numbers, or internal server configuration.",
     "",
     buildKnowledgeSummary(catalog)
   ].join("\n");
@@ -171,6 +281,10 @@ export async function handler(event) {
 
   if (event.httpMethod === "GET") {
     const rawKey = (process.env.GEMINI_API_KEY || process.env.GEMINI_API_Key || "").trim();
+    const qs = event.queryStringParameters || {};
+    const control = await getAiControl(qs.fresh === "1");
+    const sessionId = qs.sessionId ? sanitizeId(qs.sessionId, "") : "";
+    const adminReplies = sessionId && sessionId.length >= 4 ? await getAdminReplies(sessionId) : [];
     return {
       statusCode: 200,
       headers,
@@ -178,22 +292,15 @@ export async function handler(event) {
         ok: true,
         service: "Chedps AI",
         configured: Boolean(rawKey),
-        model: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite"
+        model: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
+        control,
+        adminReplies
       })
     };
   }
 
   if (event.httpMethod !== "POST") {
     return { statusCode: 405, headers, body: JSON.stringify({ error: "Method not allowed" }) };
-  }
-
-  const apiKey = (process.env.GEMINI_API_KEY || process.env.GEMINI_API_Key || "").trim();
-  if (!apiKey) {
-    return {
-      statusCode: 503,
-      headers,
-      body: JSON.stringify({ error: "SERVICE_UNAVAILABLE", message: "Chedps AI is temporarily unavailable." })
-    };
   }
 
   const clientIp =
@@ -205,7 +312,7 @@ export async function handler(event) {
     return {
       statusCode: 429,
       headers,
-      body: JSON.stringify({ error: "RATE_LIMITED", message: "Too many messages. Please wait a minute and try again." })
+      body: JSON.stringify({ error: "RATE_LIMITED", message: "Too many requests. Please wait a minute and try again." })
     };
   }
 
@@ -216,19 +323,10 @@ export async function handler(event) {
     return { statusCode: 400, headers, body: JSON.stringify({ error: "Invalid JSON body." }) };
   }
 
-  const userMessage = String(body.message || "").trim();
-  if (!userMessage) {
-    return { statusCode: 400, headers, body: JSON.stringify({ error: "Message is required." }) };
-  }
-  if (userMessage.length > 1500) {
-    return { statusCode: 400, headers, body: JSON.stringify({ error: "Message is too long (max 1500 chars)." }) };
-  }
-
   const visitorId = hashVisitor(clientIp);
   const sessionId = sanitizeId(body.sessionId, `s_${visitorId}`);
   const country = extractCountry(event.headers);
   const language = String(body.language || "auto").toLowerCase().slice(0, 8);
-  const userAgent = event.headers?.["user-agent"] || "";
 
   if (await isBlockedInDb(sessionId, visitorId)) {
     return {
@@ -241,11 +339,80 @@ export async function handler(event) {
     };
   }
 
+  // Handle Client Request Envelope submission (baqshad to Private Admin)
+  if (body.action === "submit_request") {
+    const name = String(body.name || "").trim();
+    const contact = String(body.contact || "").trim();
+    const reqType = String(body.reqType || "feature_update").trim();
+    const message = String(body.message || "").trim();
+    if (!contact || !message) {
+      return {
+        statusCode: 400,
+        headers,
+        body: JSON.stringify({ error: "INVALID_REQUEST", message: "Please provide your contact (WhatsApp/Telegram) and request details." })
+      };
+    }
+    try {
+      const saved = await saveClientRequest({
+        sessionId,
+        visitorId,
+        country,
+        language,
+        name: name || "Visitor",
+        contact,
+        reqType,
+        message
+      });
+      return {
+        statusCode: 200,
+        headers,
+        body: JSON.stringify({ ok: true, id: saved.id })
+      };
+    } catch (err) {
+      return {
+        statusCode: 502,
+        headers,
+        body: JSON.stringify({ error: "REQUEST_FAILED", message: err?.message || "Could not forward request." })
+      };
+    }
+  }
+
+  // Enforce AI Maintenance Mode server-side
+  const control = await getAiControl(true);
+  if (control.maintenanceMode) {
+    return {
+      statusCode: 503,
+      headers,
+      body: JSON.stringify({
+        error: "MAINTENANCE",
+        message: control.maintenanceMessage || defaultAiControl().maintenanceMessage
+      })
+    };
+  }
+
+  const apiKey = (process.env.GEMINI_API_KEY || process.env.GEMINI_API_Key || "").trim();
+  if (!apiKey) {
+    return {
+      statusCode: 503,
+      headers,
+      body: JSON.stringify({ error: "SERVICE_UNAVAILABLE", message: "Chedps AI is temporarily unavailable." })
+    };
+  }
+
+  const userMessage = String(body.message || "").trim();
+  if (!userMessage) {
+    return { statusCode: 400, headers, body: JSON.stringify({ error: "Message is required." }) };
+  }
+  if (userMessage.length > 1500) {
+    return { statusCode: 400, headers, body: JSON.stringify({ error: "Message is too long (max 1500 chars)." }) };
+  }
+
+  const userAgent = event.headers?.["user-agent"] || "";
   const rawHistory = Array.isArray(body.history) ? body.history.slice(-12) : [];
   const contents = rawHistory
     .filter((m) => m && typeof m.text === "string" && m.text.trim())
     .map((m) => ({
-      role: m.role === "assistant" ? "model" : "user",
+      role: m.role === "assistant" || m.role === "admin" ? "model" : "user",
       parts: [{ text: m.text.trim().slice(0, 1500) }]
     }));
 
@@ -283,9 +450,11 @@ export async function handler(event) {
         body: JSON.stringify({ error: json?.error?.message || `Gemini HTTP ${resp.status}` })
       };
     }
-    const reply =
+    const rawReply =
       json?.candidates?.[0]?.content?.parts?.map((p) => p.text || "").join("").trim() ||
       "I could not reply right now. Please try again or reach chedps on Telegram: https://t.me/chedps1";
+
+    const { cleaned, openRequestForm, suggestedType } = parseRequestMarker(rawReply, userMessage);
 
     await logChatTurn({
       sessionId,
@@ -295,13 +464,18 @@ export async function handler(event) {
       userAgent,
       model,
       userText: userMessage,
-      replyText: reply
+      replyText: cleaned
     });
 
     return {
       statusCode: 200,
       headers,
-      body: JSON.stringify({ reply, model })
+      body: JSON.stringify({
+        reply: cleaned,
+        model,
+        openRequestForm,
+        suggestedType
+      })
     };
   } catch (err) {
     return {
