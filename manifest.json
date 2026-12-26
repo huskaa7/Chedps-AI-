@@ -1,0 +1,15 @@
+{
+  "name": "Chedps AI",
+  "short_name": "Chedps AI",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#0a0c0e",
+  "theme_color": "#22c55e",
+  "icons": [
+    {
+      "src": "logo.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}
