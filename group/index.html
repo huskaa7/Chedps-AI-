@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+  <title>Chedps Community — APK Group &amp; Config Share</title>
+  <link rel="stylesheet" href="/group/group.css" />
+</head>
+<body>
+  <!-- Auth Gate (Email/Password + Continue with Google) -->
+  <main id="authView" class="auth-wrap">
+    <section class="auth-card">
+      <img src="/chedps-ai-logo.jpg" alt="Chedps Community" class="auth-logo" />
+      <h1>Chedps Community</h1>
+      <p class="auth-sub">Official group for ChedpsXTweaks APK users. Share safe <code>.json</code> tweak configs, ask questions, and reply to members. No images allowed.</p>
+
+      <button id="btnGoogleSignIn" type="button" class="btn btn-google full">
+        <span class="g-badge">G</span>
+        Continue with Google
+      </button>
+
+      <div class="divider"><span>or use Gmail / Email</span></div>
+
+      <div class="auth-tabs">
+        <button id="tabSignIn" type="button" class="auth-tab active">Sign In</button>
+        <button id="tabSignUp" type="button" class="auth-tab">Create Account</button>
+      </div>
+
+      <form id="authForm" class="auth-form">
+        <input id="authName" type="text" class="input hidden" placeholder="Display Name / Nickname (e.g. chedps_fan)" maxlength="32" />
+        <input id="authEmail" type="email" class="input" placeholder="Email / Gmail address" required />
+        <input id="authPassword" type="password" class="input" placeholder="Password (min 6 chars)" minlength="6" required />
+        <button id="btnAuthSubmit" type="submit" class="btn btn-primary full">Sign In</button>
+      </form>
+
+      <p id="authError" class="error-msg"></p>
+      <a href="/" class="back-link">&larr; Open Chedps AI Private Chat</a>
+    </section>
+  </main>
+
+  <!-- Banned Screen -->
+  <main id="bannedView" class="auth-wrap hidden">
+    <section class="auth-card">
+      <img src="/chedps-ai-logo.jpg" alt="Chedps Community" class="auth-logo" />
+      <h1>Access Removed</h1>
+      <p class="auth-sub">Your account has been removed from the Chedps Community group by the admin for violating community rules.</p>
+      <button id="btnBannedLogout" type="button" class="btn btn-secondary full">Sign Out</button>
+    </section>
+  </main>
+
+  <!-- Main Group Chat Workspace -->
+  <div id="chatView" class="app-shell hidden">
+    <header class="topbar">
+      <div class="brand">
+        <img src="/chedps-ai-logo.jpg" alt="Chedps Community" class="logo-sm" />
+        <div>
+          <div class="brand-title">Chedps Community</div>
+          <div class="brand-sub" id="memberStatus">Signed in</div>
+        </div>
+      </div>
+      <div class="top-actions">
+        <a href="/" class="btn btn-secondary btn-sm">AI Chat</a>
+        <button id="btnSignOut" type="button" class="btn btn-secondary btn-sm">Sign Out</button>
+      </div>
+    </header>
+
+    <div id="pinnedBanner" class="banner pinned hidden">
+      <span class="banner-tag">PINNED</span>
+      <span id="pinnedText"></span>
+    </div>
+
+    <div id="closedBanner" class="banner closed hidden">
+      <span class="banner-tag red">CLOSED</span>
+      <span id="closedText">Community group is temporarily paused by Admin.</span>
+    </div>
+
+    <div id="toast" class="toast hidden"></div>
+
+    <section id="messagesFeed" class="feed" aria-live="polite">
+      <div class="empty-note">Loading community messages...</div>
+    </section>
+
+    <footer class="composer">
+      <div id="replyBar" class="attach-bar hidden">
+        <div class="attach-info">
+          <span class="attach-tag">REPLY</span>
+          <span id="replyPreviewText" class="attach-text"></span>
+        </div>
+        <button id="btnCancelReply" type="button" class="icon-x" aria-label="Cancel reply">&times;</button>
+      </div>
+
+      <div id="configBar" class="attach-bar hidden">
+        <div class="attach-info">
+          <span class="attach-tag">JSON</span>
+          <span id="configPreviewText" class="attach-text"></span>
+        </div>
+        <button id="btnCancelConfig" type="button" class="icon-x" aria-label="Remove JSON config">&times;</button>
+      </div>
+
+      <div class="composer-row">
+        <input id="jsonFileInput" type="file" accept=".json,application/json" class="hidden" />
+        <button id="btnAttachJson" type="button" class="btn btn-secondary btn-json" title="Attach ChedpsXTweaks .json config">JSON</button>
+        <textarea id="msgInput" class="msg-input" rows="1" maxlength="1200" placeholder="Message group or share a .json tweak config..."></textarea>
+        <button id="btnSendMsg" type="button" class="btn btn-primary btn-send">Send</button>
+      </div>
+      <div class="composer-hint">Text, Replies &amp; <code>.json</code> configs only (&le; 25 KB) &bull; AI Auto-Guard active &bull; No images</div>
+    </footer>
+  </div>
+
+  <script src="/group/config.js"></script>
+  <script type="module" src="/group/group.js"></script>
+</body>
+</html>
