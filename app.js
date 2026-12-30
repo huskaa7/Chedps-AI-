@@ -1,4 +1,5 @@
-import { FALLBACK_GITHUB_REPOS, fetchLiveChedpsCatalog, formatBytes } from "./knowledge.js";
+import { FALLBACK_GITHUB_REPOS, fetchLiveChedpsCatalog, formatBytes, getLatestApk } from "./knowledge.js";
+import { createVoiceRecorder, prepareMediaFromFile, triggerDownload } from "./media-utils.js";
 
 const $ = (id) => document.getElementById(id);
 const PROXY_ENDPOINT = "/.netlify/functions/chedps-ai";
@@ -6,6 +7,7 @@ const SESSION_KEY = "chedps_ai_session_id";
 const CHAT_KEY = "chedps_ai_chat_history_v1";
 const LANG_KEY = "chedps_ai_lang";
 const DISMISS_NOTICE_KEY = "chedps_ai_dismissed_notice";
+const CATALOG_REFRESH_MS = 5 * 60_000;
 
 function getSessionId() {
   let id = localStorage.getItem(SESSION_KEY);
@@ -18,16 +20,21 @@ function getSessionId() {
 
 const sessionId = getSessionId();
 let catalog = [...FALLBACK_GITHUB_REPOS];
+let latestApk = getLatestApk(catalog);
+let lastCatalogSyncMs = 0;
 let catalogMetaText = "Snapshot • tap Refresh Live for GitHub updates";
 let messages = [];
 let seenAdminReplyIds = new Set();
+let deletedMsgIds = new Set();
+let mediaBlobs = new Map(); // Keep active session dataUrls in memory so localStorage never hits quota
+let pendingMedia = null;
 let language = localStorage.getItem(LANG_KEY) || "auto";
 let sending = false;
 let currentNoticeKey = "";
 let isMaintenance = false;
+let voiceRecorder = null;
 
 try {
-  // Migrate from old sessionStorage once if localStorage is empty
   const existing = localStorage.getItem(CHAT_KEY) || sessionStorage.getItem("chedps_ai_public_chat_v2");
   const saved = JSON.parse(existing || "[]");
   if (Array.isArray(saved)) {
@@ -41,7 +48,22 @@ try {
 }
 
 function saveChat() {
-  localStorage.setItem(CHAT_KEY, JSON.stringify(messages.slice(-80)));
+  // Never store giant base64 strings in localStorage — store lightweight metadata only
+  const compact = messages.slice(-80).map((m) => ({
+    role: m.role,
+    text: m.text,
+    msgId: m.msgId || undefined,
+    replyId: m.replyId || undefined,
+    showRequestCta: m.showRequestCta || undefined,
+    suggestedType: m.suggestedType || undefined,
+    mediaMeta: m.mediaMeta || undefined,
+    createdAtMs: m.createdAtMs || Date.now()
+  }));
+  try {
+    localStorage.setItem(CHAT_KEY, JSON.stringify(compact));
+  } catch {
+    // Ignore storage quota errors cleanly
+  }
 }
 
 function toast(msg) {
@@ -49,7 +71,7 @@ function toast(msg) {
   el.textContent = msg;
   el.classList.remove("hidden");
   clearTimeout(toast._t);
-  toast._t = setTimeout(() => el.classList.add("hidden"), 3600);
+  toast._t = setTimeout(() => el.classList.add("hidden"), 3800);
 }
 
 function escapeHtml(str) {
@@ -115,9 +137,43 @@ function renderMarkdownSafe(text) {
   return out.join("");
 }
 
+function renderFeaturedApk() {
+  latestApk = getLatestApk(catalog);
+  const badge = $("featuredApkBadge");
+  const title = $("featuredApkTitle");
+  const desc = $("featuredApkDesc");
+  const sha = $("featuredApkSha");
+  const dl = $("featuredApkDl");
+  const repo = $("featuredApkRepo");
+  const chip = $("chipLatestApk");
+
+  if (badge) badge.textContent = `FEATURED APK • ${latestApk.tag.toUpperCase()}`;
+  if (title) title.textContent = latestApk.name;
+  if (desc) {
+    desc.textContent = `Universal Android 7–17 Gaming Optimization APK (${latestApk.sizeLabel}) — 35 Non-Root + 15 Root tweaks, 76 Pro Suite controls, Ultra Cleaner, JSON Configs, Installed Games Optimizer, optional Shizuku, and 7 languages.`;
+  }
+  if (sha) {
+    if (latestApk.sha256) {
+      sha.textContent = `SHA-256: ${latestApk.sha256}`;
+      sha.classList.remove("hidden");
+    } else {
+      sha.classList.add("hidden");
+    }
+  }
+  if (dl) {
+    dl.href = safeHref(latestApk.downloadUrl);
+    dl.textContent = `Download APK ${latestApk.tag}`;
+  }
+  if (repo) repo.href = safeHref(latestApk.repoUrl);
+  if (chip) chip.textContent = `APK ${latestApk.tag}`;
+}
+
 function switchTab(tabName) {
   document.querySelectorAll(".nav-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === tabName));
   document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === `tab-${tabName}`));
+  if (tabName === "modules" && Date.now() - lastCatalogSyncMs > CATALOG_REFRESH_MS) {
+    refreshLiveCatalog(false);
+  }
 }
 
 function openRequestModal(prefillType = "feature_update", prefillMsg = "") {
@@ -168,10 +224,11 @@ function mergeAdminReplies(replies) {
   if (!Array.isArray(replies) || !replies.length) return false;
   let added = false;
   for (const r of replies) {
-    if (!r.id || seenAdminReplyIds.has(r.id)) continue;
+    if (!r.id || seenAdminReplyIds.has(r.id) || deletedMsgIds.has(r.id)) continue;
     seenAdminReplyIds.add(r.id);
     messages.push({
       role: "admin",
+      msgId: r.id,
       replyId: r.id,
       text: r.text,
       createdAtMs: Number(r.createdAtMs || Date.now())
@@ -187,6 +244,27 @@ function mergeAdminReplies(replies) {
   return added;
 }
 
+function applyDeletedMsgIds(ids) {
+  if (!Array.isArray(ids) || !ids.length) return;
+  let removed = false;
+  for (const id of ids) {
+    if (id) deletedMsgIds.add(id);
+  }
+  const next = messages.filter((m) => {
+    const k = m.msgId || m.replyId;
+    if (k && deletedMsgIds.has(k)) {
+      removed = true;
+      return false;
+    }
+    return true;
+  });
+  if (removed) {
+    messages = next;
+    saveChat();
+    renderChat();
+  }
+}
+
 async function pollServerState(forceFresh = false) {
   try {
     const qs = `sessionId=${encodeURIComponent(sessionId)}${forceFresh ? "&fresh=1" : ""}`;
@@ -194,11 +272,33 @@ async function pollServerState(forceFresh = false) {
     if (!resp.ok) return;
     const json = await resp.json().catch(() => ({}));
     applyControlState(json.control);
+    if (json.latestApk && json.latestApk.tag) {
+      // Only override if client catalog hasn't fetched newer live data recently
+      if (!lastCatalogSyncMs || forceFresh) {
+        latestApk = json.latestApk;
+        const badge = $("featuredApkBadge");
+        if (badge) badge.textContent = `FEATURED APK • ${latestApk.tag.toUpperCase()}`;
+        const dl = $("featuredApkDl");
+        if (dl) {
+          dl.href = safeHref(latestApk.downloadUrl);
+          dl.textContent = `Download APK ${latestApk.tag}`;
+        }
+        const sha = $("featuredApkSha");
+        if (sha && latestApk.sha256) {
+          sha.textContent = `SHA-256: ${latestApk.sha256}`;
+          sha.classList.remove("hidden");
+        }
+        const chip = $("chipLatestApk");
+        if (chip) chip.textContent = `APK ${latestApk.tag}`;
+        if (!messages.length) renderChat();
+      }
+    }
     if (!isMaintenance) {
       $("headerStatus").textContent = json?.configured
         ? "Online • Ready to help"
         : "Offline • Maintenance";
     }
+    applyDeletedMsgIds(json.deletedMsgIds);
     mergeAdminReplies(json.adminReplies);
   } catch {
     if (!isMaintenance) $("headerStatus").textContent = "Online • Chedps AI";
@@ -206,6 +306,7 @@ async function pollServerState(forceFresh = false) {
 }
 
 function renderCatalog() {
+  renderFeaturedApk();
   $("catalogMeta").textContent = catalogMetaText;
   const el = $("catalogList");
   if (!catalog.length) {
@@ -244,7 +345,7 @@ function renderCatalog() {
   el.querySelectorAll("[data-askrepo]").forEach((btn) => {
     btn.addEventListener("click", () => {
       switchTab("chat");
-      sendMessage(`Explain ${btn.dataset.askrepo} by chedps, how to install it, and give the download link.`);
+      sendMessage(`Explain ${btn.dataset.askrepo} by chedps, how to install it, and give the latest download link.`);
     });
   });
 }
@@ -253,12 +354,66 @@ async function refreshLiveCatalog(showToast = false) {
   $("btnRefreshCatalog").disabled = true;
   const res = await fetchLiveChedpsCatalog(fetch);
   catalog = res.repos;
+  lastCatalogSyncMs = Date.now();
   catalogMetaText = res.source === "live"
     ? `Live from GitHub (@huskaa7) • ${catalog.length} public repos`
     : `Verified catalog • ${catalog.length} public repos`;
   renderCatalog();
+  if (!messages.length) renderChat();
   $("btnRefreshCatalog").disabled = false;
   if (showToast) toast(catalogMetaText);
+}
+
+function renderMediaPreviewBar() {
+  const bar = $("mediaPreviewBar");
+  const info = $("mediaPreviewInfo");
+  if (!pendingMedia) {
+    bar.classList.add("hidden");
+    info.innerHTML = "";
+    return;
+  }
+  bar.classList.remove("hidden");
+  const sizeStr = pendingMedia.size ? ` (${formatBytes(pendingMedia.size)})` : "";
+  if (pendingMedia.type === "image") {
+    info.innerHTML = `<img src="${pendingMedia.dataUrl}" alt="preview" class="media-thumb-sm" /><span class="media-attach-text">🖼️ ${escapeHtml(pendingMedia.name)}${escapeHtml(sizeStr)}</span>`;
+  } else if (pendingMedia.type === "audio") {
+    info.innerHTML = `<span class="media-attach-text">🎤 ${escapeHtml(pendingMedia.name)}${escapeHtml(sizeStr)}</span>`;
+  } else if (pendingMedia.type === "video") {
+    info.innerHTML = `<span class="media-attach-text">🎬 ${escapeHtml(pendingMedia.name)}${escapeHtml(sizeStr)}</span>`;
+  } else {
+    info.innerHTML = `<span class="media-attach-text">📄 ${escapeHtml(pendingMedia.name)}${escapeHtml(sizeStr)}</span>`;
+  }
+}
+
+function clearPendingMedia() {
+  pendingMedia = null;
+  ["pickImage", "pickVideo", "pickAudio", "pickDoc"].forEach((id) => {
+    const el = $(id);
+    if (el) el.value = "";
+  });
+  renderMediaPreviewBar();
+}
+
+function renderMsgMediaHtml(m, idx) {
+  const meta = m.mediaMeta;
+  if (!meta) return "";
+  const blobUrl = (m.msgId && mediaBlobs.get(m.msgId)) || mediaBlobs.get(`local_${idx}`) || "";
+  const safeName = escapeHtml(meta.name || "attachment");
+  const sizeTxt = meta.size ? ` • ${formatBytes(meta.size)}` : "";
+
+  if (meta.type === "image") {
+    if (blobUrl) return `<div class="msg-media"><img src="${blobUrl}" alt="${safeName}" /></div>`;
+    return `<div class="msg-media"><div class="msg-doc-chip"><span>🖼️ ${safeName}${escapeHtml(sizeTxt)}</span></div></div>`;
+  }
+  if (meta.type === "video") {
+    if (blobUrl) return `<div class="msg-media"><video src="${blobUrl}" controls playsinline preload="metadata"></video></div>`;
+    return `<div class="msg-media"><div class="msg-doc-chip"><span>🎬 ${safeName}${escapeHtml(sizeTxt)}</span></div></div>`;
+  }
+  if (meta.type === "audio") {
+    if (blobUrl) return `<div class="msg-media"><audio src="${blobUrl}" controls preload="metadata"></audio></div>`;
+    return `<div class="msg-media"><div class="msg-doc-chip"><span>🎤 ${safeName}${escapeHtml(sizeTxt)}</span></div></div>`;
+  }
+  return `<div class="msg-media"><div class="msg-doc-chip"><span>📄 ${safeName}${escapeHtml(sizeTxt)}</span>${blobUrl ? `<button type="button" class="link-btn" data-dl-idx="${idx}">Save</button>` : ""}</div></div>`;
 }
 
 function renderChat() {
@@ -268,20 +423,22 @@ function renderChat() {
       <div class="msg assistant">
         <div class="msg-body">
           <p><strong>Welcome to Chedps AI!</strong></p>
-          <p>Official assistant by <strong>Hussein Said Omar (chedps)</strong>. Your conversation stays saved on this device when you return.</p>
+          <p>Official assistant by <strong>Hussein Said Omar (chedps)</strong>. Send text, <strong>voice notes</strong>, <strong>pictures</strong>, <strong>short videos</strong>, or <strong>documents</strong>.</p>
           <ul>
-            <li><strong>ChedpsXTweaks v1.0.1 APK</strong> (download, Shizuku, Non-Root &amp; Root)</li>
+            <li><strong>${escapeHtml(latestApk.name)} ${escapeHtml(latestApk.tag)} APK</strong> (auto-synced from GitHub!)</li>
             <li><strong>All Chedps GitHub Modules</strong> (CHEDPS-TWEAKS, Thermal Controller, Gyro Fix, HDR+120FPS, Bullet Registration)</li>
-            <li><strong>Updates / Features / Video Orders:</strong> Tell me what you need and I will forward it privately to the Admin.</li>
+            <li><strong>Community Group:</strong> <a href="/group">/group</a> to chat, send media &amp; share <code>.json</code> configs.</li>
           </ul>
         </div>
       </div>`;
     return;
   }
-  el.innerHTML = messages.map((m) => {
+  el.innerHTML = messages.map((m, idx) => {
     const isAdmin = m.role === "admin";
     const cls = m.role === "user" ? "user" : isAdmin ? "admin" : "assistant";
     const adminTag = isAdmin ? '<div class="admin-tag">ADMIN • chedps</div>' : "";
+    const mediaHtml = renderMsgMediaHtml(m, idx);
+    const bodyHtml = m.text ? `<div class="msg-body">${renderMarkdownSafe(m.text)}</div>` : "";
     const reqCta = m.showRequestCta
       ? `<div class="req-cta"><button type="button" class="btn btn-primary btn-sm" data-openreq="${escapeHtml(m.suggestedType || "feature_update")}">Send Request to Admin</button></div>`
       : "";
@@ -291,7 +448,8 @@ function renderChat() {
     return `
       <div class="msg ${cls}">
         ${adminTag}
-        <div class="msg-body">${renderMarkdownSafe(m.text)}</div>
+        ${mediaHtml}
+        ${bodyHtml}
         ${reqCta}
         ${time ? `<div class="msg-meta">${time}</div>` : ""}
       </div>`;
@@ -300,32 +458,53 @@ function renderChat() {
   el.querySelectorAll("[data-openreq]").forEach((btn) => {
     btn.addEventListener("click", () => openRequestModal(btn.dataset.openreq));
   });
+  el.querySelectorAll("[data-dl-idx]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const idx = Number(btn.dataset.dlIdx);
+      const m = messages[idx];
+      const url = (m?.msgId && mediaBlobs.get(m.msgId)) || mediaBlobs.get(`local_${idx}`);
+      if (url && m?.mediaMeta) triggerDownload(m.mediaMeta.name, url);
+    });
+  });
   el.scrollTop = el.scrollHeight;
 }
 
 async function sendMessage(text) {
   const clean = String(text || "").trim();
-  if (!clean || sending || isMaintenance) return;
+  const mediaToSend = pendingMedia;
+  if ((!clean && !mediaToSend) || sending || isMaintenance) return;
 
   sending = true;
   $("btnSend").disabled = true;
+  $("attachMenu").classList.add("hidden");
   $("chatInput").value = "";
   $("chatInput").style.height = "auto";
+  clearPendingMedia();
 
-  messages.push({ role: "user", text: clean, createdAtMs: Date.now() });
+  const localIdx = messages.length;
+  const userEntry = {
+    role: "user",
+    text: clean,
+    mediaMeta: mediaToSend
+      ? { type: mediaToSend.type, name: mediaToSend.name, mime: mediaToSend.mime, size: mediaToSend.size }
+      : undefined,
+    createdAtMs: Date.now()
+  };
+  if (mediaToSend) mediaBlobs.set(`local_${localIdx}`, mediaToSend.dataUrl);
+  messages.push(userEntry);
   saveChat();
   renderChat();
 
   const thinking = document.createElement("div");
   thinking.className = "msg assistant";
-  thinking.innerHTML = '<div class="muted">Thinking...</div>';
+  thinking.innerHTML = `<div class="muted">${mediaToSend ? "Analyzing " + escapeHtml(mediaToSend.type) + "..." : "Thinking..."}</div>`;
   $("chatMessages").appendChild(thinking);
   $("chatMessages").scrollTop = $("chatMessages").scrollHeight;
 
   try {
     const history = messages.slice(0, -1).slice(-12).map((m) => ({
       role: m.role === "user" ? "user" : "assistant",
-      text: String(m.text || "").slice(0, 1500)
+      text: String(m.text || (m.mediaMeta ? `[Sent ${m.mediaMeta.type}: ${m.mediaMeta.name}]` : "")).slice(0, 1500)
     }));
     const resp = await fetch(PROXY_ENDPOINT, {
       method: "POST",
@@ -333,6 +512,7 @@ async function sendMessage(text) {
       body: JSON.stringify({
         sessionId,
         message: clean,
+        media: mediaToSend || undefined,
         history,
         language
       })
@@ -345,8 +525,16 @@ async function sendMessage(text) {
     if (!resp.ok) {
       throw new Error(json?.message || json?.error || `HTTP ${resp.status}`);
     }
+    if (json.userMsgId) {
+      userEntry.msgId = json.userMsgId;
+      if (mediaToSend) mediaBlobs.set(json.userMsgId, mediaToSend.dataUrl);
+    }
+    if (json.latestApk && json.latestApk.tag) {
+      latestApk = json.latestApk;
+    }
     messages.push({
       role: "assistant",
+      msgId: json.replyMsgId || undefined,
       text: json.reply || "No reply returned.",
       showRequestCta: Boolean(json.openRequestForm),
       suggestedType: json.suggestedType || "feature_update",
@@ -406,36 +594,86 @@ async function submitClientRequest(e) {
   }
 }
 
-function setupVoiceInput() {
-  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-  const btn = $("btnMic");
-  if (!SpeechRec) {
-    btn.classList.add("hidden");
-    return;
-  }
-  let rec = null;
-  btn.addEventListener("click", () => {
-    if (rec) {
-      rec.stop();
-      rec = null;
-      btn.classList.remove("recording");
+function setupMediaControls() {
+  const btnAttach = $("btnAttach");
+  const menu = $("attachMenu");
+
+  btnAttach.addEventListener("click", (e) => {
+    e.stopPropagation();
+    menu.classList.toggle("hidden");
+  });
+  document.addEventListener("click", (e) => {
+    if (!menu.classList.contains("hidden") && !menu.contains(e.target) && e.target !== btnAttach) {
+      menu.classList.add("hidden");
+    }
+  });
+
+  menu.querySelectorAll("[data-pick]").forEach((opt) => {
+    opt.addEventListener("click", () => {
+      menu.classList.add("hidden");
+      const kind = opt.dataset.pick;
+      const map = { image: "pickImage", video: "pickVideo", audio: "pickAudio", document: "pickDoc" };
+      $(map[kind])?.click();
+    });
+  });
+
+  const bindPicker = (id, kind) => {
+    $(id).addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      try {
+        toast(`Preparing ${kind}...`);
+        pendingMedia = await prepareMediaFromFile(file, kind);
+        renderMediaPreviewBar();
+        toast(`${pendingMedia.name} ready to send`);
+      } catch (err) {
+        toast(err.message || "Could not attach file.");
+        e.target.value = "";
+      }
+    });
+  };
+  bindPicker("pickImage", "image");
+  bindPicker("pickVideo", "video");
+  bindPicker("pickAudio", "audio");
+  bindPicker("pickDoc", "document");
+
+  $("btnCancelMedia").addEventListener("click", clearPendingMedia);
+
+  voiceRecorder = createVoiceRecorder({
+    maxSeconds: 45,
+    onTick: (secs) => {
+      const m = Math.floor(secs / 60);
+      const s = String(secs % 60).padStart(2, "0");
+      $("voiceRecTimer").textContent = `Recording ${m}:${s} / 0:45`;
+    },
+    onStop: (mediaObj) => {
+      $("voiceRecBar").classList.add("hidden");
+      $("btnMic").classList.remove("recording");
+      pendingMedia = mediaObj;
+      renderMediaPreviewBar();
+      toast("Voice note ready — tap Send!");
+    },
+    onError: (msg) => {
+      $("voiceRecBar").classList.add("hidden");
+      $("btnMic").classList.remove("recording");
+      toast(msg);
+    }
+  });
+
+  $("btnMic").addEventListener("click", async () => {
+    menu.classList.add("hidden");
+    if (voiceRecorder.isRecording()) {
+      voiceRecorder.stop();
       return;
     }
-    rec = new SpeechRec();
-    rec.lang = language === "ar" ? "ar-SA" : language === "so" ? "so-SO" : "en-US";
-    rec.interimResults = false;
-    rec.onstart = () => btn.classList.add("recording");
-    rec.onresult = (e) => {
-      const txt = e.results?.[0]?.[0]?.transcript || "";
-      if (txt) $("chatInput").value = ($("chatInput").value + " " + txt).trim();
-    };
-    rec.onerror = () => toast("Voice input unavailable in this browser.");
-    rec.onend = () => {
-      btn.classList.remove("recording");
-      rec = null;
-    };
-    rec.start();
+    const started = await voiceRecorder.start();
+    if (started) {
+      $("voiceRecTimer").textContent = "Recording 0:00 / 0:45";
+      $("voiceRecBar").classList.remove("hidden");
+      $("btnMic").classList.add("recording");
+    }
   });
+  $("btnStopVoice").addEventListener("click", () => voiceRecorder.stop());
 }
 
 function bindEvents() {
@@ -447,7 +685,10 @@ function bindEvents() {
   });
   $("btnAskAboutApk").addEventListener("click", () => {
     switchTab("chat");
-    sendMessage("Tell me all features of ChedpsXTweaks v1.0.1 APK, SHA-256, and give me the download link.");
+    sendMessage(`Tell me all features of ChedpsXTweaks ${latestApk.tag} APK, SHA-256, and give me the download link.`);
+  });
+  $("chipLatestApk").addEventListener("click", () => {
+    sendMessage(`Where can I download ChedpsXTweaks APK ${latestApk.tag} and what is new?`);
   });
   $("btnRefreshCatalog").addEventListener("click", () => refreshLiveCatalog(true));
   $("quickChips").querySelectorAll("[data-prompt]").forEach((c) => {
@@ -469,6 +710,8 @@ function bindEvents() {
 
   $("btnClearChat").addEventListener("click", () => {
     messages = [];
+    mediaBlobs.clear();
+    clearPendingMedia();
     saveChat();
     renderChat();
     toast("Chat cleared");
@@ -489,7 +732,7 @@ function bindEvents() {
     e.preventDefault();
     sendMessage(chatInput.value);
   });
-  setupVoiceInput();
+  setupMediaControls();
 }
 
 async function boot() {

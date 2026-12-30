@@ -6,6 +6,8 @@ export const CHEDPS_PROFILE = {
   githubUser: "huskaa7",
   channels: {
     telegram: "https://t.me/chedps1",
+    discussion: "https://t.me/tiktokchedps",
+    group: "https://celadon-raindrop-4e139c.netlify.app/group",
     github: "https://github.com/huskaa7",
     tiktok: "https://tiktok.com/@chedps",
     youtube: "https://youtube.com/@chedps"
@@ -13,24 +15,25 @@ export const CHEDPS_PROFILE = {
   apk: {
     name: "ChedpsXTweaks",
     packageId: "com.chedps.xtweaks",
-    version: "1.0.1",
-    versionCode: 101,
+    version: "1.0.2",
+    versionCode: 102,
     minAndroid: "Android 7.0 (API 24)",
     targetCompatibility: "Android 7 – 17 (API 24 – 37+)",
+    sizeBytes: 2510283,
     sizeLabel: "2.4 MB",
-    sha256: "8f96ac7268ceee5509635612a467fd4d745b7c29e8c38e3ac7c53dd1e2dbbed6",
+    sha256: "f15cf81cd0db7c1e23b396e80f8591f5777e2867b341f14b47dc234ac6fb0cdb",
     repoUrl: "https://github.com/huskaa7/Chedps-X-tweaks",
-    releaseUrl: "https://github.com/huskaa7/Chedps-X-tweaks/releases/tag/v1.0.1",
-    downloadUrl: "https://github.com/huskaa7/Chedps-X-tweaks/releases/download/v1.0.1/ChedpsXTweaks-v1.0.1.apk",
+    releaseUrl: "https://github.com/huskaa7/Chedps-X-tweaks/releases/tag/v1.0.2",
+    downloadUrl: "https://github.com/huskaa7/Chedps-X-tweaks/releases/download/v1.0.2/ChedpsXTweaks-v1.0.2.apk",
     summary:
-      "Universal standalone Kotlin + Jetpack Compose gaming optimization APK. Works in Non-Root mode immediately, with optional Shizuku boost and dedicated Root (15) support for Magisk, KernelSU, and APatch.",
+      "Universal standalone Kotlin + Jetpack Compose gaming optimization APK (Non-Root + Optional Shizuku + Optional Root). 50 tweaks (35 Non-Root + 15 Root), 76 Pro Suite controls, Ultra Cleaner, JSON Configs Export/Import, Installed Games Optimizer, Community Group shortcut, background notices, and 7 languages.",
     highlights: [
       "50 categorized tweaks strictly separated: 35 Non-Root (incl. 5 Lag Fixer) + 15 Root.",
       "Pro Tuning Suite with 76 controls across 7 sections (System, RAM & VM, I/O & Storage, GPU & Display, CPU, Network, Battery & Thermal).",
-      "Non-Root Modules tab: 5 built-in optimization packs plus .cxmod / .json / .zip SAF import & flasher.",
-      "Top 20 Games optimizer (PUBG Mobile, COD Mobile, Free Fire, Mobile Legends, Genshin Impact, Warzone Mobile, Fortnite, etc.).",
-      "Progressive terminal execution screen with exact status codes (SUCCESS, ACTION_REQUIRED, UNSUPPORTED, FAILED, CANCELLED).",
-      "Live telemetry & diagnostics: FPS/Hz, RAM, CPU/SoC, GPU/Vulkan, battery temperature, touch sampling Hz, ping/stability, benchmark.",
+      "Ultra Cleaner (Quick Tools): Real RAM & Storage telemetry with safe Non-Root cache cleanup, Shizuku pm trim-caches + force-stop, and Root drop_caches/fstrim.",
+      "JSON Configs Export / Import: Share active tweaks, modules, and Pro Suite settings via one validated .json file with automatic pre-import backup.",
+      "Installed Games Optimizer: Detects only games actually installed on the device (PUBG Series, Free Fire / MAX, COD Series, CATEGORY_GAME).",
+      "Non-Root Modules tab with SAF import & flasher plus Community Group (/group) shortcut.",
       "7 world languages: English, Chinese, Hindi, Spanish, Arabic (RTL), French, and Portuguese."
     ]
   }
@@ -42,19 +45,21 @@ export const FALLBACK_GITHUB_REPOS = [
     name: "Chedps-X-tweaks",
     kind: "APK",
     url: "https://github.com/huskaa7/Chedps-X-tweaks",
-    description:
-      "ChedpsXTweaks v1.0.1 — Universal Android 7–17 Gaming Optimization APK (Non-Root + Optional Shizuku + Optional Root). 50 tweaks, 76 Pro Suite controls, Non-Root Modules, Top 20 Games, 7 languages.",
-    stars: 1,
-    updatedAt: "2026-12-25",
+    description: CHEDPS_PROFILE.apk.summary,
+    stars: 2,
+    updatedAt: "2026-12-29",
     latestRelease: {
-      tag: "v1.0.1",
-      name: "ChedpsXTweaks v1.0.1",
-      url: "https://github.com/huskaa7/Chedps-X-tweaks/releases/tag/v1.0.1",
+      tag: "v1.0.2",
+      name: "ChedpsXTweaks v1.0.2",
+      url: CHEDPS_PROFILE.apk.releaseUrl,
+      publishedAt: "2026-12-28",
+      body: "Ultra Cleaner, JSON Configs Export/Import, Community Group shortcut, High-Priority Background Notices, Installed Games Optimizer, and Private DNS fix.",
       assets: [
         {
-          name: "ChedpsXTweaks-v1.0.1.apk",
-          url: "https://github.com/huskaa7/Chedps-X-tweaks/releases/download/v1.0.1/ChedpsXTweaks-v1.0.1.apk",
-          size: 2459811
+          name: "ChedpsXTweaks-v1.0.2.apk",
+          url: CHEDPS_PROFILE.apk.downloadUrl,
+          size: CHEDPS_PROFILE.apk.sizeBytes,
+          sha256: CHEDPS_PROFILE.apk.sha256
         }
       ]
     }
@@ -65,17 +70,20 @@ export const FALLBACK_GITHUB_REPOS = [
     url: "https://github.com/huskaa7/CHEDPS-TWEAKS",
     description:
       "CHEDPS TWEAKS v0.2.0 by chedps — All-in-one Android 7–17 root module (Magisk, KernelSU & APatch) with 45 Gaming, UI, System, Lag Fighter & Extra tweaks, one-tap Lag Fix, Force Peak Refresh Rate, Per-Game Thermal Manager with safety cutoff.",
-    stars: 0,
-    updatedAt: "2026-12-14",
+    stars: 1,
+    updatedAt: "2026-12-29",
     latestRelease: {
       tag: "Tweaks",
       name: "Chedps tweaks",
       url: "https://github.com/huskaa7/CHEDPS-TWEAKS/releases/tag/Tweaks",
+      publishedAt: "2026-12-14",
+      body: "",
       assets: [
         {
           name: "CHEDPS_TWEAKS_v0.2.0_KernelSU_glass.zip",
           url: "https://github.com/huskaa7/CHEDPS-TWEAKS/releases/download/Tweaks/CHEDPS_TWEAKS_v0.2.0_KernelSU_glass.zip",
-          size: 1040872
+          size: 1040872,
+          sha256: ""
         }
       ]
     }
@@ -92,11 +100,14 @@ export const FALLBACK_GITHUB_REPOS = [
       tag: "Chedps",
       name: "Chedps Thermal Controller",
       url: "https://github.com/huskaa7/Chedps-controller/releases/tag/Chedps",
+      publishedAt: "2026-12-04",
+      body: "",
       assets: [
         {
           name: "chedps_thermal_controller.zip",
           url: "https://github.com/huskaa7/Chedps-controller/releases/download/Chedps/chedps_thermal_controller.zip",
-          size: 584235
+          size: 584235,
+          sha256: ""
         }
       ]
     }
@@ -113,11 +124,14 @@ export const FALLBACK_GITHUB_REPOS = [
       tag: "Gyro",
       name: "Chedps Universal Gyro Fix",
       url: "https://github.com/huskaa7/Chedps-Universal-Gyro-Fix/releases/tag/Gyro",
+      publishedAt: "2026-11-15",
+      body: "",
       assets: [
         {
           name: "ChedPS_Universal_Gyro_Fix_v1.0.0.zip",
           url: "https://github.com/huskaa7/Chedps-Universal-Gyro-Fix/releases/download/Gyro/ChedPS_Universal_Gyro_Fix_v1.0.0.zip",
-          size: 3394
+          size: 3394,
+          sha256: ""
         }
       ]
     }
@@ -134,11 +148,14 @@ export const FALLBACK_GITHUB_REPOS = [
       tag: "Chedps",
       name: "Chedps Hdr+120fps",
       url: "https://github.com/huskaa7/chedps-HDR-120FPS-V1.3.2/releases/tag/Chedps",
+      publishedAt: "2026-11-09",
+      body: "",
       assets: [
         {
           name: "chedps-HDR-120FPS-V1.3.2-Hdr-120fps.zip.zip",
           url: "https://github.com/huskaa7/chedps-HDR-120FPS-V1.3.2/releases/download/Chedps/chedps-HDR-120FPS-V1.3.2-Hdr-120fps.zip.zip",
-          size: 1509
+          size: 1509,
+          sha256: ""
         }
       ]
     }
@@ -154,11 +171,14 @@ export const FALLBACK_GITHUB_REPOS = [
       tag: "Bulletregistration",
       name: "Chedps bullet registration",
       url: "https://github.com/huskaa7/Chedps-Bullet-Registration/releases/tag/Bulletregistration",
+      publishedAt: "2026-11-04",
+      body: "",
       assets: [
         {
           name: "Chedps_Bullet_Registration_v2.1.0.zip",
           url: "https://github.com/huskaa7/Chedps-Bullet-Registration/releases/download/Bulletregistration/Chedps_Bullet_Registration_v2.1.0.zip",
-          size: 65975
+          size: 65975,
+          sha256: ""
         }
       ]
     }
@@ -171,6 +191,58 @@ export function formatBytes(bytes) {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
   return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function extractSha256(digest, bodyText = "") {
+  const d = String(digest || "").trim();
+  if (/^sha256:[a-f0-9]{64}$/i.test(d)) return d.slice(7).toLowerCase();
+  const m = String(bodyText || "").match(/\b([a-f0-9]{64})\b/i);
+  return m ? m[1].toLowerCase() : "";
+}
+
+function cleanReleaseNotes(bodyText = "") {
+  return String(bodyText || "")
+    .replace(/\r\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim()
+    .slice(0, 1400);
+}
+
+/**
+ * Dynamically extracts the latest published APK release from the live GitHub catalog.
+ * Automatically tracks every future release (v1.0.3, v1.1.0, etc.) without code changes.
+ */
+export function getLatestApk(catalog = FALLBACK_GITHUB_REPOS) {
+  const list = Array.isArray(catalog) && catalog.length ? catalog : FALLBACK_GITHUB_REPOS;
+  const apkRepo = list.find((r) => String(r?.name || "").toLowerCase() === "chedps-x-tweaks");
+  const rel = apkRepo?.latestRelease || FALLBACK_GITHUB_REPOS[0].latestRelease;
+  const apkAsset = rel?.assets?.find((a) => String(a?.name || "").toLowerCase().endsWith(".apk")) || rel?.assets?.[0] || null;
+
+  const rawTag = String(rel?.tag || `v${CHEDPS_PROFILE.apk.version}`).trim();
+  const tag = rawTag.startsWith("v") || rawTag.startsWith("V") ? `v${rawTag.slice(1)}` : `v${rawTag}`;
+  const version = tag.slice(1);
+  const sha = extractSha256(apkAsset?.sha256 ? `sha256:${apkAsset.sha256}` : "", rel?.body || "") ||
+    (version === CHEDPS_PROFILE.apk.version ? CHEDPS_PROFILE.apk.sha256 : "");
+  const sizeBytes = Number(apkAsset?.size || 0) || (version === CHEDPS_PROFILE.apk.version ? CHEDPS_PROFILE.apk.sizeBytes : 0);
+
+  return {
+    name: CHEDPS_PROFILE.apk.name,
+    packageId: CHEDPS_PROFILE.apk.packageId,
+    tag,
+    version,
+    title: rel?.name || `${CHEDPS_PROFILE.apk.name} ${tag}`,
+    repoUrl: apkRepo?.url || CHEDPS_PROFILE.apk.repoUrl,
+    releaseUrl: rel?.url || CHEDPS_PROFILE.apk.releaseUrl,
+    downloadUrl: apkAsset?.url || rel?.url || CHEDPS_PROFILE.apk.downloadUrl,
+    sizeBytes,
+    sizeLabel: sizeBytes ? formatBytes(sizeBytes) : CHEDPS_PROFILE.apk.sizeLabel,
+    sha256: sha,
+    publishedAt: String(rel?.publishedAt || apkRepo?.updatedAt || "").slice(0, 10),
+    releaseNotes: cleanReleaseNotes(rel?.body || ""),
+    summary: CHEDPS_PROFILE.apk.summary,
+    minAndroid: CHEDPS_PROFILE.apk.minAndroid,
+    targetCompatibility: CHEDPS_PROFILE.apk.targetCompatibility
+  };
 }
 
 export async function fetchLiveChedpsCatalog(fetchImpl = fetch) {
@@ -203,15 +275,19 @@ export async function fetchLiveChedpsCatalog(fetchImpl = fetch) {
           );
           if (relResp.ok) {
             const rel = await relResp.json();
+            const relBody = cleanReleaseNotes(rel.body || "");
             latestRelease = {
               tag: rel.tag_name || "",
               name: rel.name || rel.tag_name || r.name,
               url: rel.html_url || `${r.html_url}/releases`,
+              publishedAt: String(rel.published_at || "").slice(0, 10),
+              body: relBody,
               assets: Array.isArray(rel.assets)
                 ? rel.assets.map((a) => ({
                     name: a.name,
                     url: a.browser_download_url,
-                    size: a.size || 0
+                    size: a.size || 0,
+                    sha256: extractSha256(a.digest, relBody)
                   }))
                 : []
             };
@@ -220,11 +296,19 @@ export async function fetchLiveChedpsCatalog(fetchImpl = fetch) {
           // Keep verified snapshot release on transient errors
         }
         const isApk = String(r.name).toLowerCase() === "chedps-x-tweaks";
+        let description = (r.description || "").trim() || fb?.description || "Public repository by chedps.";
+        if (isApk && latestRelease?.tag) {
+          // Always reflect the latest published release tag instead of a stale repo description
+          description = description.replace(/ChedpsXTweaks\s+v\d+\.\d+\.\d+/i, `ChedpsXTweaks ${latestRelease.tag}`);
+          if (!description.includes(latestRelease.tag)) {
+            description = `ChedpsXTweaks ${latestRelease.tag} — ${description}`;
+          }
+        }
         return {
           name: r.name,
           kind: fb?.kind || (isApk ? "APK" : "Root Module"),
           url: r.html_url,
-          description: (r.description || "").trim() || fb?.description || "Public repository by chedps.",
+          description,
           stars: Number(r.stargazers_count || 0),
           updatedAt: String(r.updated_at || "").slice(0, 10) || fb?.updatedAt || "",
           latestRelease
@@ -234,46 +318,54 @@ export async function fetchLiveChedpsCatalog(fetchImpl = fetch) {
 
     return { source: "live", updatedAt: new Date().toISOString(), repos: enriched };
   } catch {
-    return { source: "snapshot", updatedAt: "2026-12-25", repos: FALLBACK_GITHUB_REPOS };
+    return { source: "snapshot", updatedAt: "2026-12-29", repos: FALLBACK_GITHUB_REPOS };
   }
 }
 
 export function buildKnowledgeSummary(catalog = FALLBACK_GITHUB_REPOS) {
-  const apk = CHEDPS_PROFILE.apk;
+  const apk = getLatestApk(catalog);
   const ch = CHEDPS_PROFILE.channels;
   const repoLines = catalog.map((r) => {
     const rel = r.latestRelease;
     const assetStr = rel?.assets?.length
       ? rel.assets.map((a) => `${a.name} (${formatBytes(a.size)}) -> ${a.url}`).join(" | ")
       : "No binary asset attached";
-    return [
+    const lines = [
       `- **${r.name}** [${r.kind}] (updated ${r.updatedAt || "n/a"}, stars: ${r.stars || 0})`,
       `  Description: ${r.description}`,
       `  GitHub: ${r.url}`,
       `  Latest Release: ${rel ? `${rel.tag} (${rel.url})` : "Check GitHub releases"}`,
       `  Download: ${assetStr}`
-    ].join("\n");
+    ];
+    if (rel?.body) {
+      lines.push(`  Release Notes: ${rel.body.replace(/\n+/g, " | ").slice(0, 420)}`);
+    }
+    return lines.join("\n");
   });
 
   return [
-    "=== VERIFIED CHEDPS ECOSYSTEM DATA ===",
+    "=== VERIFIED CHEDPS ECOSYSTEM DATA (AUTO-SYNCED FROM LIVE GITHUB) ===",
     `Creator / Developer: ${CHEDPS_PROFILE.fullName} (Nickname: ${CHEDPS_PROFILE.nickname}, GitHub: @${CHEDPS_PROFILE.githubUser})`,
     `If asked who created you or who chedps is, answer: ${CHEDPS_PROFILE.fullName}, known as ${CHEDPS_PROFILE.nickname} (@${CHEDPS_PROFILE.githubUser}).`,
     `Official Channels:`,
-    `- Telegram: ${ch.telegram}`,
+    `- Telegram Channel: ${ch.telegram}`,
+    `- Telegram Discussion: ${ch.discussion}`,
+    `- Community Group (/group — APK users, chat, media & .json configs): ${ch.group}`,
     `- GitHub: ${ch.github}`,
     `- TikTok: ${ch.tiktok}`,
     `- YouTube: ${ch.youtube}`,
     "",
-    `Featured Android App: ${apk.name} v${apk.version} (versionCode ${apk.versionCode})`,
+    `LATEST OFFICIAL APK (ALWAYS USE THIS VERSION): ${apk.name} ${apk.tag}`,
     `- Package: ${apk.packageId}`,
+    `- Published: ${apk.publishedAt || "latest"}`,
     `- Compatibility: ${apk.minAndroid} up to ${apk.targetCompatibility}`,
     `- APK Size: ${apk.sizeLabel}`,
-    `- SHA-256: ${apk.sha256}`,
+    ...(apk.sha256 ? [`- SHA-256: ${apk.sha256}`] : []),
     `- Direct APK Download: ${apk.downloadUrl}`,
     `- Release Page: ${apk.releaseUrl}`,
+    ...(apk.releaseNotes ? [`- Latest Release Notes (${apk.tag}):\n${apk.releaseNotes}`] : []),
     `- Overview: ${apk.summary}`,
-    ...apk.highlights.map((h) => `  * ${h}`),
+    ...CHEDPS_PROFILE.apk.highlights.map((h) => `  * ${h}`),
     "",
     "Public GitHub Repositories & Modules:",
     ...repoLines,

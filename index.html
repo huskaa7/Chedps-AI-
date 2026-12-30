@@ -95,22 +95,49 @@
       <!-- TAB 1: PUBLIC WORLDWIDE CHAT (Chedps AI) -->
       <section id="tab-chat" class="tab-panel active">
         <div class="quick-chips" id="quickChips">
-          <button class="chip" data-prompt="Where can I download ChedpsXTweaks APK v1.0.1 and what are its features?">APK v1.0.1</button>
+          <button class="chip" id="chipLatestApk" data-dynamic-apk="1">Latest APK</button>
           <button class="chip" data-prompt="List all Chedps GitHub modules with their download links and explain each one.">All Modules</button>
           <button class="chip" data-prompt="Which module helps with PUBG Mobile HDR + 120FPS and gyroscope fix?">PUBG HDR &amp; Gyro</button>
           <button class="chip" data-prompt="Explain Non-Root vs Shizuku vs Root in ChedpsXTweaks.">Non-Root vs Root</button>
+          <a class="chip chip-accent" href="/group">Community Group</a>
           <button class="chip chip-accent" id="btnOpenReqChip" type="button">Request / Order</button>
         </div>
 
         <div id="chatMessages" class="chat-list"></div>
 
+        <!-- Media attachment preview & voice recording bar -->
+        <div id="mediaPreviewBar" class="media-attach-bar hidden">
+          <div class="media-attach-info" id="mediaPreviewInfo"></div>
+          <button type="button" id="btnCancelMedia" class="icon-close" aria-label="Remove attachment">×</button>
+        </div>
+
+        <div id="voiceRecBar" class="voice-rec-bar hidden">
+          <span class="rec-dot"></span>
+          <span id="voiceRecTimer">Recording 0:00</span>
+          <button type="button" id="btnStopVoice" class="btn btn-danger btn-sm">Stop</button>
+        </div>
+
+        <!-- Quick attachment picker menu -->
+        <div id="attachMenu" class="attach-menu hidden">
+          <button type="button" class="attach-opt" data-pick="image">🖼️ Picture</button>
+          <button type="button" class="attach-opt" data-pick="video">🎬 Video</button>
+          <button type="button" class="attach-opt" data-pick="audio">🎵 Audio</button>
+          <button type="button" class="attach-opt" data-pick="document">📄 Document</button>
+        </div>
+
+        <input type="file" id="pickImage" accept="image/*" class="hidden" />
+        <input type="file" id="pickVideo" accept="video/*" class="hidden" />
+        <input type="file" id="pickAudio" accept="audio/*" class="hidden" />
+        <input type="file" id="pickDoc" accept=".json,.txt,.pdf,.log,.md,.xml,.csv,.zip,.cxmod,application/json,application/pdf,text/plain" class="hidden" />
+
         <form id="chatForm" class="chat-composer">
-          <button type="button" id="btnMic" class="icon-btn" title="Voice Input" aria-label="Voice Input">🎤</button>
-          <textarea id="chatInput" class="chat-input" rows="1" placeholder="Ask Chedps AI in any language..."></textarea>
+          <button type="button" id="btnAttach" class="icon-btn" title="Attach Photo, Video, Audio or Document" aria-label="Attach">📎</button>
+          <button type="button" id="btnMic" class="icon-btn" title="Record Voice Note" aria-label="Voice Note">🎤</button>
+          <textarea id="chatInput" class="chat-input" rows="1" placeholder="Ask Chedps AI or send voice, photo, video, doc..."></textarea>
           <button type="submit" id="btnSend" class="btn btn-primary send-btn">Send</button>
         </form>
         <div class="chat-actions-row">
-          <span class="muted">Saved on this device • Official Chedps AI</span>
+          <span class="muted">Text, Voice, Photo, Video &amp; Docs • Official Chedps AI</span>
           <button type="button" id="btnClearChat" class="link-btn danger">Clear Chat</button>
         </div>
       </section>
@@ -120,16 +147,16 @@
         <div class="card hero-card">
           <div class="row-between">
             <div>
-              <span class="badge ok">FEATURED APK • v1.0.1</span>
-              <h2 class="hero-title">ChedpsXTweaks</h2>
+              <span class="badge ok" id="featuredApkBadge">FEATURED APK • v1.0.2</span>
+              <h2 class="hero-title" id="featuredApkTitle">ChedpsXTweaks</h2>
             </div>
             <img src="apk-logo.png" alt="ChedpsXTweaks" class="hero-logo" />
           </div>
-          <p class="muted">Universal Android 7–17 Gaming Optimization APK (2.4 MB) — 35 Non-Root + 15 Root tweaks, 76 Pro Suite controls, Non-Root Modules, Top 20 Games, optional Shizuku, and 7 languages.</p>
-          <div class="mono-box">SHA-256: 8f96ac7268ceee5509635612a467fd4d745b7c29e8c38e3ac7c53dd1e2dbbed6</div>
+          <p class="muted" id="featuredApkDesc">Universal Android 7–17 Gaming Optimization APK (2.4 MB) — 35 Non-Root + 15 Root tweaks, 76 Pro Suite controls, Ultra Cleaner, JSON Configs, Installed Games Optimizer, optional Shizuku, and 7 languages.</p>
+          <div class="mono-box" id="featuredApkSha">SHA-256: f15cf81cd0db7c1e23b396e80f8591f5777e2867b341f14b47dc234ac6fb0cdb</div>
           <div class="btn-group">
-            <a class="btn btn-primary" href="https://github.com/huskaa7/Chedps-X-tweaks/releases/download/v1.0.1/ChedpsXTweaks-v1.0.1.apk" target="_blank" rel="noopener">Download APK v1.0.1</a>
-            <a class="btn btn-secondary" href="https://github.com/huskaa7/Chedps-X-tweaks" target="_blank" rel="noopener">GitHub Page</a>
+            <a class="btn btn-primary" id="featuredApkDl" href="https://github.com/huskaa7/Chedps-X-tweaks/releases/download/v1.0.2/ChedpsXTweaks-v1.0.2.apk" target="_blank" rel="noopener">Download APK v1.0.2</a>
+            <a class="btn btn-secondary" id="featuredApkRepo" href="https://github.com/huskaa7/Chedps-X-tweaks" target="_blank" rel="noopener">GitHub Page</a>
             <button type="button" class="btn btn-secondary" id="btnAskAboutApk">Ask AI</button>
           </div>
         </div>
@@ -152,6 +179,13 @@
           <h2>Official Chedps Channels</h2>
           <p class="muted">Created by <strong>Hussein Said Omar (chedps)</strong>. Join the community for updates, new modules, gaming guides, and support worldwide.</p>
           <div class="channel-grid">
+            <a class="channel-card" href="/group">
+              <div class="ch-icon">💬</div>
+              <div>
+                <div class="ch-title">Community Group</div>
+                <div class="ch-url">/group • Media &amp; JSON</div>
+              </div>
+            </a>
             <a class="channel-card" href="https://t.me/chedps1" target="_blank" rel="noopener">
               <div class="ch-icon">✈️</div>
               <div>

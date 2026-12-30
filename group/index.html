@@ -12,7 +12,7 @@
     <section class="auth-card">
       <img src="/chedps-ai-logo.jpg" alt="Chedps Community" class="auth-logo" />
       <h1>Chedps Community</h1>
-      <p class="auth-sub">Official group for ChedpsXTweaks APK users. Share safe <code>.json</code> tweak configs, ask questions, and reply to members. No images allowed.</p>
+      <p class="auth-sub">Official group for ChedpsXTweaks APK users. Share safe <code>.json</code> tweak configs, voice notes, pictures, short videos, and documents. AI Auto-Guard active.</p>
 
       <button id="btnGoogleSignIn" type="button" class="btn btn-google full">
         <span class="g-badge">G</span>
@@ -97,13 +97,42 @@
         <button id="btnCancelConfig" type="button" class="icon-x" aria-label="Remove JSON config">&times;</button>
       </div>
 
+      <div id="mediaBar" class="attach-bar hidden">
+        <div class="attach-info">
+          <span class="attach-tag" id="mediaBarTag">MEDIA</span>
+          <span id="mediaPreviewText" class="attach-text"></span>
+        </div>
+        <button id="btnCancelMedia" type="button" class="icon-x" aria-label="Remove media">&times;</button>
+      </div>
+
+      <div id="voiceRecBar" class="attach-bar rec-bar hidden">
+        <div class="attach-info">
+          <span class="rec-dot"></span>
+          <span id="voiceRecTimer" class="attach-text">Recording 0:00 / 0:45</span>
+        </div>
+        <button id="btnStopVoice" type="button" class="btn btn-danger btn-sm">Stop</button>
+      </div>
+
+      <div id="attachMenu" class="attach-menu hidden">
+        <button type="button" class="attach-opt" data-gpick="image">🖼️ Picture</button>
+        <button type="button" class="attach-opt" data-gpick="video">🎬 Video</button>
+        <button type="button" class="attach-opt" data-gpick="audio">🎵 Audio</button>
+        <button type="button" class="attach-opt" data-gpick="document">📄 Doc</button>
+        <button type="button" class="attach-opt" data-gpick="json">⚙️ JSON</button>
+      </div>
+
       <div class="composer-row">
         <input id="jsonFileInput" type="file" accept=".json,application/json" class="hidden" />
-        <button id="btnAttachJson" type="button" class="btn btn-secondary btn-json" title="Attach ChedpsXTweaks .json config">JSON</button>
-        <textarea id="msgInput" class="msg-input" rows="1" maxlength="1200" placeholder="Message group or share a .json tweak config..."></textarea>
+        <input id="pickImage" type="file" accept="image/*" class="hidden" />
+        <input id="pickVideo" type="file" accept="video/*" class="hidden" />
+        <input id="pickAudio" type="file" accept="audio/*" class="hidden" />
+        <input id="pickDoc" type="file" accept=".txt,.pdf,.log,.md,.xml,.csv,.zip,.cxmod,.json,application/pdf,text/plain,application/json" class="hidden" />
+        <button id="btnAttachMenu" type="button" class="btn btn-secondary btn-icon" title="Attach Photo, Video, Audio, Document or JSON">&#128206;</button>
+        <button id="btnMic" type="button" class="btn btn-secondary btn-icon" title="Record Voice Note">&#127908;</button>
+        <textarea id="msgInput" class="msg-input" rows="1" maxlength="1200" placeholder="Message group, record voice, or share media / .json..."></textarea>
         <button id="btnSendMsg" type="button" class="btn btn-primary btn-send">Send</button>
       </div>
-      <div class="composer-hint">Text, Replies &amp; <code>.json</code> configs only (&le; 25 KB) &bull; AI Auto-Guard active &bull; No images</div>
+      <div class="composer-hint">Text, Voice, Picture, Video, Docs &amp; <code>.json</code> configs &bull; AI Auto-Guard protects all media</div>
     </footer>
   </div>
 

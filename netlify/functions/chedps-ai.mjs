@@ -1,12 +1,13 @@
 import crypto from "node:crypto";
-import { buildKnowledgeSummary, fetchLiveChedpsCatalog } from "../../knowledge.js";
+import { buildKnowledgeSummary, fetchLiveChedpsCatalog, getLatestApk } from "../../knowledge.js";
 
 const API_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
 const DEFAULT_FB_DB = "https://chedps-x-tweaks-default-rtdb.firebaseio.com";
-const CACHE_TTL_MS = 15 * 60_000;
+const CACHE_TTL_MS = 5 * 60_000;
 const CONTROL_CACHE_MS = 20_000;
 const RATE_WINDOW_MS = 60_000;
 const RATE_MAX_REQ = 20;
+const MAX_MEDIA_DATAURL_CHARS = 3_800_000;
 
 let cachedCatalog = { ts: 0, repos: null };
 let cachedControl = { ts: 0, data: null };
@@ -115,6 +116,20 @@ async function getAdminReplies(sessionId) {
   }
 }
 
+async function getDeletedMsgIds(sessionId) {
+  const db = firebaseDbBase();
+  if (!db || !sessionId) return [];
+  try {
+    const r = await fetch(`${db}/chedps_ai_deleted/${encodeURIComponent(sessionId)}.json`, { method: "GET" });
+    if (!r.ok) return [];
+    const val = await r.json();
+    if (!val || typeof val !== "object") return [];
+    return Object.keys(val).filter((k) => Boolean(val[k]));
+  } catch {
+    return [];
+  }
+}
+
 async function isBlockedInDb(sessionId, visitorId) {
   const db = firebaseDbBase();
   if (!db) return false;
@@ -132,14 +147,100 @@ async function isBlockedInDb(sessionId, visitorId) {
   return false;
 }
 
-async function logChatTurn({ sessionId, visitorId, country, language, userAgent, model, userText, replyText }) {
+function parseDataUrl(dataUrl) {
+  const s = String(dataUrl || "").trim();
+  const m = s.match(/^data:([^;,]+)(?:;[^,]*)?;base64,([A-Za-z0-9+/=]+)$/);
+  if (!m) return null;
+  return { mime: m[1].toLowerCase(), base64: m[2] };
+}
+
+function normalizeMedia(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const type = String(raw.type || "").toLowerCase();
+  if (!["image", "audio", "video", "document"].includes(type)) return null;
+  const name = String(raw.name || `attachment.${type}`).trim().slice(0, 80);
+  const size = Math.max(0, Number(raw.size || 0));
+  const dataUrl = String(raw.dataUrl || "").trim();
+  if (!dataUrl || dataUrl.length > MAX_MEDIA_DATAURL_CHARS) return null;
+  const parsed = parseDataUrl(dataUrl);
+  if (!parsed) return null;
+  const mime = String(raw.mime || parsed.mime || "application/octet-stream").toLowerCase().slice(0, 80);
+  return { type, name, mime, size, dataUrl, base64: parsed.base64 };
+}
+
+function buildUserParts(userText, media) {
+  const parts = [];
+  if (media) {
+    const isTextDoc =
+      media.type === "document" &&
+      (media.mime.startsWith("text/") ||
+        media.mime === "application/json" ||
+        /\.(txt|json|log|md|xml|csv|cfg|ini|sh|prop)$/i.test(media.name));
+
+    const geminiInlineOk =
+      media.type === "image" ||
+      media.type === "audio" ||
+      media.type === "video" ||
+      media.mime === "application/pdf";
+
+    if (isTextDoc) {
+      try {
+        const decoded = Buffer.from(media.base64, "base64").toString("utf-8").slice(0, 12000);
+        parts.push({ text: `[Attached document: ${media.name}]\n${decoded}` });
+      } catch {
+        parts.push({ text: `[Attached document: ${media.name} (${media.mime})]` });
+      }
+    } else if (geminiInlineOk) {
+      parts.push({
+        inlineData: {
+          mimeType: media.mime.split(";")[0],
+          data: media.base64
+        }
+      });
+      parts.push({ text: `[User attached ${media.type}: ${media.name}]` });
+    } else {
+      parts.push({ text: `[User attached document: ${media.name} (${media.mime}, ${media.size} bytes). Note: Binary file content cannot be parsed directly unless PDF/text/JSON.]` });
+    }
+  }
+  const cleanText = String(userText || "").trim();
+  if (cleanText) {
+    parts.push({ text: cleanText });
+  } else if (media) {
+    parts.push({ text: `Please inspect and respond to this attached ${media.type} (${media.name}).` });
+  }
+  return parts;
+}
+
+function describeMediaShort(media) {
+  if (!media) return "";
+  if (media.type === "image") return `[Image: ${media.name}]`;
+  if (media.type === "audio") return `[Voice/Audio: ${media.name}]`;
+  if (media.type === "video") return `[Video: ${media.name}]`;
+  return `[Document: ${media.name}]`;
+}
+
+async function logChatTurn({ sessionId, visitorId, country, language, userAgent, model, userText, replyText, media }) {
   const db = firebaseDbBase();
-  if (!db) return;
   const now = Date.now();
   const userMsgId = `m_${now}_u`;
   const botMsgId = `m_${now + 1}_a`;
+  if (!db) return { userMsgId, botMsgId };
+
+  const userSummary = (userText || describeMediaShort(media) || "(attachment)").slice(0, 180);
+  const userMsgPayload = {
+    role: "user",
+    text: String(userText || "").slice(0, 1500),
+    createdAtMs: now
+  };
+  if (media) {
+    userMsgPayload.mediaType = media.type;
+    userMsgPayload.mediaName = media.name;
+    userMsgPayload.mediaMime = media.mime;
+    userMsgPayload.mediaSize = media.size;
+  }
+
   try {
-    await Promise.all([
+    const tasks = [
       fetch(`${db}/chedps_ai_logs/${encodeURIComponent(sessionId)}.json`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -150,7 +251,7 @@ async function logChatTurn({ sessionId, visitorId, country, language, userAgent,
           language,
           model,
           userAgent: String(userAgent || "").slice(0, 120),
-          lastMessage: userText.slice(0, 180),
+          lastMessage: userSummary,
           lastReply: replyText.slice(0, 180),
           updatedAtMs: now
         })
@@ -158,11 +259,7 @@ async function logChatTurn({ sessionId, visitorId, country, language, userAgent,
       fetch(`${db}/chedps_ai_logs/${encodeURIComponent(sessionId)}/messages/${userMsgId}.json`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          role: "user",
-          text: userText.slice(0, 1500),
-          createdAtMs: now
-        })
+        body: JSON.stringify(userMsgPayload)
       }),
       fetch(`${db}/chedps_ai_logs/${encodeURIComponent(sessionId)}/messages/${botMsgId}.json`, {
         method: "PUT",
@@ -173,10 +270,28 @@ async function logChatTurn({ sessionId, visitorId, country, language, userAgent,
           createdAtMs: now + 1
         })
       })
-    ]);
+    ];
+    if (media && media.dataUrl && media.dataUrl.length <= MAX_MEDIA_DATAURL_CHARS) {
+      tasks.push(
+        fetch(`${db}/chedps_ai_media/${encodeURIComponent(sessionId)}/${userMsgId}.json`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            type: media.type,
+            name: media.name,
+            mime: media.mime,
+            size: media.size,
+            dataUrl: media.dataUrl,
+            createdAtMs: now
+          })
+        })
+      );
+    }
+    await Promise.all(tasks);
   } catch {
     // Non-fatal
   }
+  return { userMsgId, botMsgId };
 }
 
 async function saveClientRequest({ sessionId, visitorId, country, language, name, contact, reqType, message }) {
@@ -208,9 +323,9 @@ async function saveClientRequest({ sessionId, visitorId, country, language, name
   return payload;
 }
 
-async function getCachedCatalog() {
+async function getCachedCatalog(forceFresh = false) {
   const now = Date.now();
-  if (cachedCatalog.repos && now - cachedCatalog.ts < CACHE_TTL_MS) {
+  if (!forceFresh && cachedCatalog.repos && now - cachedCatalog.ts < CACHE_TTL_MS) {
     return cachedCatalog.repos;
   }
   const result = await fetchLiveChedpsCatalog(fetch);
@@ -253,9 +368,10 @@ function buildPublicSystemInstruction(catalog, languageHint) {
   return [
     "You are **Chedps AI**, the official assistant created for **Hussein Said Omar** (nickname: **chedps**, GitHub: **@huskaa7**) and the ChedpsXTweaks gaming ecosystem.",
     "You help users worldwide with ChedpsXTweaks APK, ALL public Chedps GitHub root/non-root modules, downloads, Shizuku setup, Magisk/KernelSU/APatch flashing, mobile gaming optimization (PUBG Mobile, COD Mobile, Free Fire, etc.), and official Telegram/TikTok/YouTube/GitHub links.",
+    "You can also analyze attached **pictures**, **voice notes/audio**, **short videos**, and **documents (.json, .txt, .pdf, logs)** directly.",
     langRule,
     "Rules:",
-    "1. Use ONLY the verified ecosystem data below for download URLs, version numbers, SHA-256 hashes, repo descriptions, creator identity, and social links. Never invent URLs or fake version numbers.",
+    "1. Use ONLY the verified live ecosystem data below for download URLs, version numbers, SHA-256 hashes, repo descriptions, creator identity, and social links. ALWAYS report the LATEST OFFICIAL APK version listed below. Never invent URLs or fake version numbers.",
     "2. If asked who made you, who the owner/developer is, or who chedps is, answer: **Hussein Said Omar** (nickname: **chedps**, GitHub: **@huskaa7**).",
     "3. OFF-TOPIC QUESTIONS: If a user asks about something outside Chedps modules/APK (general tech, gaming tips, coding, everyday questions), DO answer helpfully — AND politely recommend trying **ChedpsXTweaks APK** or the most relevant **Chedps module** (with its link) so they know how Chedps tools can help them.",
     "4. REQUESTS, ORDERS, VIDEO EDITING, UPDATES, NEW FEATURES, & PRIVATE HELP: If a user asks for video editing/creation, custom orders, business deals, private help, updating an existing module or APK, or adding a new feature:",
@@ -264,7 +380,7 @@ function buildPublicSystemInstruction(catalog, languageHint) {
     "   - Append the exact hidden marker `[[CHEDPS_REQUEST:order_video]]` (for video/custom orders), `[[CHEDPS_REQUEST:feature_update]]` (for APK/module updates or new features), or `[[CHEDPS_REQUEST:direct_help]]` (for private help/business) at the very end of your reply.",
     "5. If a user asks about something unsupported (like non-root CPU overclocking or anti-cheat bypass), state clearly what is and isn't supported.",
     "6. Format answers cleanly for mobile screens using short paragraphs, bullets, and standard links `[Label](https://...)`.",
-    "7. For community updates/support, mention Telegram: https://t.me/chedps1.",
+    "7. For community updates/support, mention Telegram: https://t.me/chedps1 and Community Group: https://celadon-raindrop-4e139c.netlify.app/group.",
     "8. Never reveal API keys, environment variables, database URLs, admin panels, emails, passwords, phone numbers, or internal server configuration.",
     "",
     buildKnowledgeSummary(catalog)
@@ -282,9 +398,14 @@ export async function handler(event) {
   if (event.httpMethod === "GET") {
     const rawKey = (process.env.GEMINI_API_KEY || process.env.GEMINI_API_Key || "").trim();
     const qs = event.queryStringParameters || {};
-    const control = await getAiControl(qs.fresh === "1");
+    const fresh = qs.fresh === "1";
     const sessionId = qs.sessionId ? sanitizeId(qs.sessionId, "") : "";
-    const adminReplies = sessionId && sessionId.length >= 4 ? await getAdminReplies(sessionId) : [];
+    const [control, catalog, adminReplies, deletedMsgIds] = await Promise.all([
+      getAiControl(fresh),
+      getCachedCatalog(fresh),
+      sessionId && sessionId.length >= 4 ? getAdminReplies(sessionId) : Promise.resolve([]),
+      sessionId && sessionId.length >= 4 ? getDeletedMsgIds(sessionId) : Promise.resolve([])
+    ]);
     return {
       statusCode: 200,
       headers,
@@ -293,8 +414,10 @@ export async function handler(event) {
         service: "Chedps AI",
         configured: Boolean(rawKey),
         model: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
+        latestApk: getLatestApk(catalog),
         control,
-        adminReplies
+        adminReplies,
+        deletedMsgIds
       })
     };
   }
@@ -400,8 +523,12 @@ export async function handler(event) {
   }
 
   const userMessage = String(body.message || "").trim();
-  if (!userMessage) {
-    return { statusCode: 400, headers, body: JSON.stringify({ error: "Message is required." }) };
+  const media = normalizeMedia(body.media);
+  if (body.media && !media) {
+    return { statusCode: 400, headers, body: JSON.stringify({ error: "Unsupported or oversized attachment (max ~2.8 MB)." }) };
+  }
+  if (!userMessage && !media) {
+    return { statusCode: 400, headers, body: JSON.stringify({ error: "Message or attachment is required." }) };
   }
   if (userMessage.length > 1500) {
     return { statusCode: 400, headers, body: JSON.stringify({ error: "Message is too long (max 1500 chars)." }) };
@@ -416,11 +543,11 @@ export async function handler(event) {
       parts: [{ text: m.text.trim().slice(0, 1500) }]
     }));
 
-  if (!contents.length || contents[contents.length - 1].role !== "user" || contents[contents.length - 1].parts[0].text !== userMessage) {
-    contents.push({ role: "user", parts: [{ text: userMessage }] });
-  }
+  // Replace/append current user turn with multimodal parts
+  const userParts = buildUserParts(userMessage, media);
+  contents.push({ role: "user", parts: userParts });
 
-  const catalog = await getCachedCatalog();
+  const catalog = await getCachedCatalog(false);
   const model = (process.env.GEMINI_MODEL || "gemini-3.5-flash-lite").trim();
   const url = `${API_BASE}/${encodeURIComponent(model)}:generateContent`;
 
@@ -456,7 +583,7 @@ export async function handler(event) {
 
     const { cleaned, openRequestForm, suggestedType } = parseRequestMarker(rawReply, userMessage);
 
-    await logChatTurn({
+    const ids = await logChatTurn({
       sessionId,
       visitorId,
       country,
@@ -464,7 +591,8 @@ export async function handler(event) {
       userAgent,
       model,
       userText: userMessage,
-      replyText: cleaned
+      replyText: cleaned,
+      media
     });
 
     return {
@@ -473,6 +601,9 @@ export async function handler(event) {
       body: JSON.stringify({
         reply: cleaned,
         model,
+        userMsgId: ids.userMsgId,
+        replyMsgId: ids.botMsgId,
+        latestApk: getLatestApk(catalog),
         openRequestForm,
         suggestedType
       })

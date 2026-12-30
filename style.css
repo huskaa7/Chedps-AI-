@@ -533,3 +533,118 @@ code { background: var(--bg); color: var(--green-bright); padding: 1px 5px; bord
   display: flex;
   justify-content: flex-start;
 }
+
+.media-attach-bar, .voice-rec-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 11px;
+  background: var(--elevated);
+  border: 1px solid var(--green-border);
+  border-radius: 12px;
+  font-size: 12.5px;
+  color: var(--text);
+}
+.media-attach-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+.media-thumb-sm {
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  object-fit: cover;
+  border: 1px solid var(--green-border);
+  flex-shrink: 0;
+}
+.media-attach-text {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--sub);
+}
+.voice-rec-bar {
+  border-color: rgba(239, 68, 68, 0.7);
+  background: var(--red-bg);
+}
+.rec-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--red);
+  flex-shrink: 0;
+  animation: pulseDot 1s infinite ease-in-out;
+}
+@keyframes pulseDot {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.4; transform: scale(0.8); }
+}
+
+.attach-menu {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  background: var(--card);
+  border: 1px solid var(--green-border);
+  border-radius: 12px;
+  padding: 8px;
+}
+.attach-opt {
+  background: var(--elevated);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 10px;
+  padding: 8px 6px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.attach-opt:hover { border-color: var(--green); color: var(--green-bright); }
+
+.msg-media {
+  margin-bottom: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.msg-media img {
+  max-width: 100%;
+  max-height: 280px;
+  border-radius: 10px;
+  border: 1px solid var(--green-border);
+  object-fit: cover;
+}
+.msg-media video {
+  max-width: 100%;
+  max-height: 260px;
+  border-radius: 10px;
+  border: 1px solid var(--green-border);
+  background: #000;
+}
+.msg-media audio {
+  width: 100%;
+  min-width: 210px;
+  height: 36px;
+}
+.msg-doc-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: var(--bg);
+  border: 1px solid var(--green-border);
+  border-radius: 10px;
+  padding: 7px 10px;
+  font-size: 12px;
+  color: var(--green-bright);
+}
+.msg-doc-chip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+

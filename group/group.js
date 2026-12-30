@@ -15,10 +15,18 @@ import {
   getDatabase,
   ref,
   onValue,
+  get,
   set,
+  remove,
   query,
   limitToLast
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
+import {
+  createVoiceRecorder,
+  formatBytes,
+  prepareMediaFromFile,
+  triggerDownload
+} from "/media-utils.js";
 
 const $ = (id) => document.getElementById(id);
 const OWNER_UID = window.CHEDPS_OWNER_UID || "";
@@ -34,8 +42,12 @@ let groupConfig = { isOpen: true, closedMessage: "Community group is temporarily
 let messages = [];
 let replyTarget = null;
 let attachedConfig = null;
+let attachedMedia = null;
 let lastSendMs = 0;
 let liveUnsubs = [];
+let voiceRecorder = null;
+const mediaCache = new Map();
+const mediaLoading = new Set();
 
 function escapeHtml(str) {
   return String(str || "")
@@ -81,7 +93,7 @@ function validateConfigJson(rawText, fileName) {
     return { ok: false, error: "Invalid JSON file format." };
   }
   if (!parsed || typeof parsed !== "object" || parsed.schema !== "chedps_xtweaks_config") {
-    return { ok: false, error: "Only ChedpsXTweaks exported .json configs are allowed." };
+    return { ok: false, error: "Only ChedpsXTweaks exported .json configs are allowed here. Use Doc for other files." };
   }
   const nr = Array.isArray(parsed.activeNonRootTweaks) ? parsed.activeNonRootTweaks.length : 0;
   const rt = Array.isArray(parsed.activeRootTweaks) ? parsed.activeRootTweaks.length : 0;
@@ -105,7 +117,8 @@ function validateConfigJson(rawText, fileName) {
 function updateSendAvailability() {
   const closed = groupConfig.isOpen === false && (!currentUser || currentUser.uid !== OWNER_UID);
   $("msgInput").disabled = closed;
-  $("btnAttachJson").disabled = closed;
+  $("btnAttachMenu").disabled = closed;
+  $("btnMic").disabled = closed;
   $("btnSendMsg").disabled = closed;
   $("closedBanner").classList.toggle("hidden", groupConfig.isOpen !== false);
   $("closedText").textContent = groupConfig.closedMessage || "Community group is temporarily paused by Admin.";
@@ -115,13 +128,90 @@ function updateSendAvailability() {
   $("pinnedText").textContent = String(groupConfig.pinnedText || "").trim();
 }
 
+function clearAttachedMedia() {
+  attachedMedia = null;
+  ["pickImage", "pickVideo", "pickAudio", "pickDoc"].forEach((id) => {
+    const el = $(id);
+    if (el) el.value = "";
+  });
+  $("mediaBar").classList.add("hidden");
+  $("mediaPreviewText").textContent = "";
+}
+
+async function fetchMediaById(msgId) {
+  if (mediaCache.has(msgId)) return mediaCache.get(msgId);
+  if (mediaLoading.has(msgId)) return null;
+  mediaLoading.add(msgId);
+  try {
+    const snap = await get(ref(db, `chedps_group_media/${msgId}`));
+    if (snap.exists()) {
+      const val = snap.val();
+      if (val && val.dataUrl) {
+        mediaCache.set(msgId, val);
+        return val;
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  } finally {
+    mediaLoading.delete(msgId);
+  }
+}
+
+function buildMediaHtml(m) {
+  if (!m.mediaType) return "";
+  const safeId = escapeHtml(m.id);
+  const safeName = escapeHtml(m.mediaName || "attachment");
+  const sizeStr = m.mediaSize ? ` • ${formatBytes(m.mediaSize)}` : "";
+  const cached = mediaCache.get(m.id);
+
+  if (m.mediaType === "image") {
+    if (cached?.dataUrl) {
+      return `<div class="media-box"><img src="${cached.dataUrl}" alt="${safeName}" data-open-img="${safeId}" /></div>`;
+    }
+    return `<div class="media-box" data-autoload="${safeId}"><div class="media-placeholder"><span>🖼️ ${safeName}${escapeHtml(sizeStr)}</span><button type="button" class="link-btn" data-load-media="${safeId}">View</button></div></div>`;
+  }
+  if (m.mediaType === "audio") {
+    if (cached?.dataUrl) {
+      return `<div class="media-box"><audio src="${cached.dataUrl}" controls preload="metadata"></audio><div class="media-placeholder"><span>🎤 ${safeName}${escapeHtml(sizeStr)}</span></div></div>`;
+    }
+    return `<div class="media-box" data-autoload="${safeId}"><div class="media-placeholder"><span>🎤 ${safeName}${escapeHtml(sizeStr)}</span><button type="button" class="link-btn" data-load-media="${safeId}">Play</button></div></div>`;
+  }
+  if (m.mediaType === "video") {
+    if (cached?.dataUrl) {
+      return `<div class="media-box"><video src="${cached.dataUrl}" controls playsinline preload="metadata"></video><div class="media-placeholder"><span>🎬 ${safeName}${escapeHtml(sizeStr)}</span></div></div>`;
+    }
+    return `<div class="media-box"><div class="media-placeholder"><span>🎬 ${safeName}${escapeHtml(sizeStr)}</span><button type="button" class="btn btn-primary btn-sm" data-load-media="${safeId}">Load Video</button></div></div>`;
+  }
+  // Document
+  return `<div class="media-box"><div class="media-placeholder"><span>📄 ${safeName}${escapeHtml(sizeStr)}</span><button type="button" class="btn btn-primary btn-sm" data-dl-media="${safeId}">Download</button></div></div>`;
+}
+
+async function deleteSingleMessage(msgId) {
+  if (!currentUser || currentUser.uid !== OWNER_UID) return;
+  if (!window.confirm("Delete this single message? The user will NOT be banned.")) return;
+  try {
+    await Promise.all([
+      remove(ref(db, `chedps_group_messages/${msgId}`)),
+      remove(ref(db, `chedps_group_media/${msgId}`))
+    ]);
+    mediaCache.delete(msgId);
+    showToast("Message deleted (user kept in group).");
+  } catch (err) {
+    showToast("Delete failed: " + (err.message || "Permission denied"));
+  }
+}
+
 function renderMessages() {
   const feed = $("messagesFeed");
   if (!messages.length) {
-    feed.innerHTML = '<div class="empty-note">No messages yet. Say hello or share your .json tweak config!</div>';
+    feed.innerHTML = '<div class="empty-note">No messages yet. Say hello, send voice/media, or share a .json tweak config!</div>';
     return;
   }
-  const nearBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 120;
+  const nearBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 140;
+  const isOwner = Boolean(currentUser && currentUser.uid === OWNER_UID);
+
   feed.innerHTML = messages.map((m) => {
     const mine = currentUser && m.uid === currentUser.uid;
     const isAdmin = m.isAdmin === true || m.uid === OWNER_UID;
@@ -130,6 +220,7 @@ function renderMessages() {
     const replyHtml = m.replyToText
       ? `<div class="reply-quote"><strong>${escapeHtml(m.replyToAuthor || "Member")}:</strong> ${escapeHtml(m.replyToText)}</div>`
       : "";
+    const mediaHtml = buildMediaHtml(m);
     const bodyHtml = m.text ? `<div class="msg-body">${escapeHtml(m.text)}</div>` : "";
     const cfgHtml = m.configJson
       ? `<div class="config-box">
@@ -140,6 +231,9 @@ function renderMessages() {
           <button type="button" class="btn btn-primary btn-sm" data-dl="${safeId}">Download</button>
         </div>`
       : "";
+    const delBtn = isOwner
+      ? `<button type="button" class="link-btn danger" data-delmsg="${safeId}">Delete</button>`
+      : "";
     return `
       <article class="msg-card ${mine ? "mine" : ""} ${isAdmin ? "admin-msg" : ""}">
         <div class="msg-head">
@@ -147,10 +241,12 @@ function renderMessages() {
           <span class="msg-time">${fmtTime(m.createdAtMs)}</span>
         </div>
         ${replyHtml}
+        ${mediaHtml}
         ${bodyHtml}
         ${cfgHtml}
         <div class="msg-actions">
           <button type="button" class="link-btn" data-reply="${safeId}">Reply</button>
+          ${delBtn}
         </div>
       </article>`;
   }).join("");
@@ -162,12 +258,16 @@ function renderMessages() {
       replyTarget = {
         id: target.id,
         author: target.authorName || "Member",
-        text: (target.text || target.configName || "JSON Config").slice(0, 90)
+        text: (target.text || target.configName || target.mediaName || "Attachment").slice(0, 90)
       };
       $("replyPreviewText").textContent = `${replyTarget.author}: ${replyTarget.text}`;
       $("replyBar").classList.remove("hidden");
       $("msgInput").focus();
     });
+  });
+
+  feed.querySelectorAll("[data-delmsg]").forEach((btn) => {
+    btn.addEventListener("click", () => deleteSingleMessage(btn.dataset.delmsg));
   });
 
   feed.querySelectorAll("[data-dl]").forEach((btn) => {
@@ -178,6 +278,55 @@ function renderMessages() {
       }
     });
   });
+
+  feed.querySelectorAll("[data-load-media]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      btn.disabled = true;
+      btn.textContent = "Loading...";
+      const loaded = await fetchMediaById(btn.dataset.loadMedia);
+      if (!loaded) {
+        showToast("Media could not be loaded or was deleted.");
+        return;
+      }
+      renderMessages();
+    });
+  });
+
+  feed.querySelectorAll("[data-dl-media]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const target = messages.find((x) => x.id === btn.dataset.dlMedia);
+      btn.disabled = true;
+      const loaded = await fetchMediaById(btn.dataset.dlMedia);
+      btn.disabled = false;
+      if (loaded?.dataUrl) {
+        triggerDownload(target?.mediaName || loaded.name || "file", loaded.dataUrl);
+      } else {
+        showToast("File unavailable.");
+      }
+    });
+  });
+
+  feed.querySelectorAll("[data-open-img]").forEach((img) => {
+    img.addEventListener("click", () => {
+      const cached = mediaCache.get(img.dataset.openImg);
+      if (cached?.dataUrl) {
+        const w = window.open("", "_blank");
+        if (w) w.document.write(`<title>Image</title><body style="margin:0;background:#000;display:flex;align-items:center;justify-content:center;min-height:100vh;"><img src="${cached.dataUrl}" style="max-width:100%;max-height:100vh;" /></body>`);
+      }
+    });
+  });
+
+  // Auto-fetch recent images & voice notes silently so feed feels live
+  const autoIds = [];
+  feed.querySelectorAll("[data-autoload]").forEach((el) => {
+    const id = el.dataset.autoload;
+    if (id && !mediaCache.has(id) && !mediaLoading.has(id)) autoIds.push(id);
+  });
+  if (autoIds.length) {
+    Promise.all(autoIds.slice(-12).map((id) => fetchMediaById(id))).then((res) => {
+      if (res.some(Boolean)) renderMessages();
+    });
+  }
 
   if (nearBottom || feed.childElementCount <= 3) {
     feed.scrollTop = feed.scrollHeight;
@@ -237,7 +386,8 @@ async function sendMessage() {
   }
 
   const text = $("msgInput").value.trim();
-  if (!text && !attachedConfig) return;
+  const mediaToSend = attachedMedia;
+  if (!text && !attachedConfig && !mediaToSend) return;
   if (text.length > 1200) {
     showToast("Message too long (max 1200 characters).");
     return;
@@ -245,10 +395,12 @@ async function sendMessage() {
 
   const authorName = (currentUser.displayName || currentUser.email?.split("@")[0] || "Member").slice(0, 32);
   $("btnSendMsg").disabled = true;
+  $("attachMenu").classList.add("hidden");
 
   try {
-    // AI Auto-Guard check (skip only for owner UID)
+    // AI Auto-Guard check on text AND media (skip only for owner UID)
     if (currentUser.uid !== OWNER_UID) {
+      if (mediaToSend) showToast(`Checking ${mediaToSend.type} with AI Guard...`, 6000);
       const guardResp = await fetch("/.netlify/functions/group-guard", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -256,13 +408,14 @@ async function sendMessage() {
           uid: currentUser.uid,
           authorName,
           text,
-          hasConfig: Boolean(attachedConfig)
+          hasConfig: Boolean(attachedConfig),
+          media: mediaToSend || undefined
         })
       });
       if (guardResp.status === 403 || guardResp.status === 429 || guardResp.ok) {
         const verdict = await guardResp.json().catch(() => ({ allow: true }));
         if (verdict && verdict.allow === false) {
-          showToast(verdict.reason || "Message blocked by AI Community Guard.");
+          showToast(verdict.reason || "Blocked by AI Community Guard.");
           return;
         }
       }
@@ -288,6 +441,23 @@ async function sendMessage() {
       payload.configSummary = attachedConfig.summary;
       payload.configJson = attachedConfig.jsonText;
     }
+    if (mediaToSend) {
+      payload.mediaType = mediaToSend.type;
+      payload.mediaName = mediaToSend.name;
+      payload.mediaMime = mediaToSend.mime;
+      payload.mediaSize = mediaToSend.size;
+      // Store binary dataUrl in sibling node so message list stays fast
+      await set(ref(db, `chedps_group_media/${msgId}`), {
+        uid: currentUser.uid,
+        type: mediaToSend.type,
+        name: mediaToSend.name,
+        mime: mediaToSend.mime,
+        size: mediaToSend.size,
+        dataUrl: mediaToSend.dataUrl,
+        createdAtMs: now
+      });
+      mediaCache.set(msgId, mediaToSend);
+    }
 
     await set(ref(db, `chedps_group_messages/${msgId}`), payload);
     lastSendMs = now;
@@ -295,8 +465,10 @@ async function sendMessage() {
     $("msgInput").style.height = "auto";
     replyTarget = null;
     attachedConfig = null;
+    clearAttachedMedia();
     $("replyBar").classList.add("hidden");
     $("configBar").classList.add("hidden");
+    $("jsonFileInput").value = "";
   } catch (err) {
     showToast("Send failed: " + (err.message || "Permission denied"));
   } finally {
@@ -375,7 +547,34 @@ function bindEvents() {
     $("jsonFileInput").value = "";
   });
 
-  $("btnAttachJson").addEventListener("click", () => $("jsonFileInput").click());
+  $("btnCancelMedia").addEventListener("click", clearAttachedMedia);
+
+  const attachMenu = $("attachMenu");
+  $("btnAttachMenu").addEventListener("click", (e) => {
+    e.stopPropagation();
+    attachMenu.classList.toggle("hidden");
+  });
+  document.addEventListener("click", (e) => {
+    if (!attachMenu.classList.contains("hidden") && !attachMenu.contains(e.target) && e.target !== $("btnAttachMenu")) {
+      attachMenu.classList.add("hidden");
+    }
+  });
+
+  attachMenu.querySelectorAll("[data-gpick]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      attachMenu.classList.add("hidden");
+      const kind = btn.dataset.gpick;
+      const ids = {
+        image: "pickImage",
+        video: "pickVideo",
+        audio: "pickAudio",
+        document: "pickDoc",
+        json: "jsonFileInput"
+      };
+      $(ids[kind])?.click();
+    });
+  });
+
   $("jsonFileInput").addEventListener("change", async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -395,6 +594,71 @@ function bindEvents() {
     $("configPreviewText").textContent = `${res.fileName} (${res.summary})`;
     $("configBar").classList.remove("hidden");
   });
+
+  const bindMediaPicker = (id, kind, label) => {
+    $(id).addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      try {
+        showToast(`Preparing ${label.toLowerCase()}...`);
+        attachedMedia = await prepareMediaFromFile(file, kind, {
+          imageMaxDim: 880,
+          imageMaxBytes: 340 * 1024,
+          audioMaxBytes: 750 * 1024,
+          videoMaxBytes: 2.5 * 1024 * 1024,
+          docMaxBytes: 750 * 1024
+        });
+        $("mediaBarTag").textContent = label.toUpperCase();
+        $("mediaPreviewText").textContent = `${attachedMedia.name} (${formatBytes(attachedMedia.size)})`;
+        $("mediaBar").classList.remove("hidden");
+      } catch (err) {
+        showToast(err.message || "Could not attach media.");
+        e.target.value = "";
+      }
+    });
+  };
+  bindMediaPicker("pickImage", "image", "PHOTO");
+  bindMediaPicker("pickVideo", "video", "VIDEO");
+  bindMediaPicker("pickAudio", "audio", "AUDIO");
+  bindMediaPicker("pickDoc", "document", "DOC");
+
+  voiceRecorder = createVoiceRecorder({
+    maxSeconds: 45,
+    onTick: (secs) => {
+      const m = Math.floor(secs / 60);
+      const s = String(secs % 60).padStart(2, "0");
+      $("voiceRecTimer").textContent = `Recording ${m}:${s} / 0:45`;
+    },
+    onStop: (mediaObj) => {
+      $("voiceRecBar").classList.add("hidden");
+      $("btnMic").classList.remove("recording");
+      attachedMedia = mediaObj;
+      $("mediaBarTag").textContent = "VOICE";
+      $("mediaPreviewText").textContent = `${mediaObj.name} (${formatBytes(mediaObj.size)})`;
+      $("mediaBar").classList.remove("hidden");
+      showToast("Voice note ready — tap Send!");
+    },
+    onError: (msg) => {
+      $("voiceRecBar").classList.add("hidden");
+      $("btnMic").classList.remove("recording");
+      showToast(msg);
+    }
+  });
+
+  $("btnMic").addEventListener("click", async () => {
+    attachMenu.classList.add("hidden");
+    if (voiceRecorder.isRecording()) {
+      voiceRecorder.stop();
+      return;
+    }
+    const ok = await voiceRecorder.start();
+    if (ok) {
+      $("voiceRecTimer").textContent = "Recording 0:00 / 0:45";
+      $("voiceRecBar").classList.remove("hidden");
+      $("btnMic").classList.add("recording");
+    }
+  });
+  $("btnStopVoice").addEventListener("click", () => voiceRecorder.stop());
 
   $("btnSendMsg").addEventListener("click", sendMessage);
   $("msgInput").addEventListener("input", () => {
@@ -432,6 +696,7 @@ function init() {
       messages = [];
       replyTarget = null;
       attachedConfig = null;
+      clearAttachedMedia();
       $("chatView").classList.add("hidden");
       $("bannedView").classList.add("hidden");
       $("authView").classList.remove("hidden");
