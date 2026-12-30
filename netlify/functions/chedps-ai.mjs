@@ -1,4 +1,3 @@
-import crypto from "node:crypto";
 import { buildKnowledgeSummary, fetchLiveChedpsCatalog, getLatestApk } from "../../knowledge.js";
 
 const API_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
@@ -12,6 +11,33 @@ const MAX_MEDIA_DATAURL_CHARS = 3_800_000;
 let cachedCatalog = { ts: 0, repos: null };
 let cachedControl = { ts: 0, data: null };
 const rateBuckets = new Map();
+
+function readEnv(env, key, fallback = "") {
+  if (env && env[key] !== undefined && env[key] !== null) return String(env[key]);
+  if (typeof process !== "undefined" && process.env && process.env[key] !== undefined) {
+    return String(process.env[key]);
+  }
+  return fallback;
+}
+
+function b64ToUtf8(b64) {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+  return new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+}
+
+function randomHex(byteLen = 3) {
+  const arr = new Uint8Array(byteLen);
+  crypto.getRandomValues(arr);
+  return Array.from(arr, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function sha256Short(text) {
+  const data = new TextEncoder().encode(text);
+  const digest = await crypto.subtle.digest("SHA-256", data);
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("").slice(0, 14);
+}
 
 function corsHeaders(origin = "*") {
   return {
@@ -39,26 +65,21 @@ function sanitizeId(raw, fallback = "anon") {
   return clean.length >= 4 ? clean : fallback;
 }
 
-function hashVisitor(ip) {
-  const salt = process.env.VISITOR_SALT || "chedps-ai-v1";
-  return "v_" + crypto.createHash("sha256").update(`${salt}:${ip}`).digest("hex").slice(0, 14);
-}
-
 function extractCountry(headers = {}) {
   const geoRaw = headers["x-nf-geo"];
   if (geoRaw) {
     try {
-      const geo = JSON.parse(Buffer.from(geoRaw, "base64").toString("utf-8"));
+      const geo = JSON.parse(b64ToUtf8(geoRaw));
       if (geo?.country?.code) return String(geo.country.code).toUpperCase();
     } catch {
       // Ignore malformed header
     }
   }
-  return String(headers["x-nf-country"] || headers["x-country"] || "").trim().toUpperCase().slice(0, 4) || "UN";
+  return String(headers["cf-ipcountry"] || headers["x-nf-country"] || headers["x-country"] || "").trim().toUpperCase().slice(0, 4) || "UN";
 }
 
-function firebaseDbBase() {
-  return String(process.env.FIREBASE_DB_URL || DEFAULT_FB_DB).trim().replace(/\/+$/, "");
+function firebaseDbBase(env) {
+  return readEnv(env, "FIREBASE_DB_URL", DEFAULT_FB_DB).trim().replace(/\/+$/, "");
 }
 
 function defaultAiControl() {
@@ -73,12 +94,12 @@ function defaultAiControl() {
   };
 }
 
-async function getAiControl(forceFresh = false) {
+async function getAiControl(env, forceFresh = false) {
   const now = Date.now();
   if (!forceFresh && cachedControl.data && now - cachedControl.ts < CONTROL_CACHE_MS) {
     return cachedControl.data;
   }
-  const db = firebaseDbBase();
+  const db = firebaseDbBase(env);
   if (!db) return defaultAiControl();
   try {
     const r = await fetch(`${db}/chedps_ai_control.json`, { method: "GET" });
@@ -89,13 +110,13 @@ async function getAiControl(forceFresh = false) {
       return merged;
     }
   } catch {
-    // Keep last known control state or defaults on transient network error
+    // Keep last known control state or defaults
   }
   return cachedControl.data || defaultAiControl();
 }
 
-async function getAdminReplies(sessionId) {
-  const db = firebaseDbBase();
+async function getAdminReplies(env, sessionId) {
+  const db = firebaseDbBase(env);
   if (!db || !sessionId) return [];
   try {
     const r = await fetch(`${db}/chedps_ai_replies/${encodeURIComponent(sessionId)}.json`, { method: "GET" });
@@ -116,8 +137,8 @@ async function getAdminReplies(sessionId) {
   }
 }
 
-async function getDeletedMsgIds(sessionId) {
-  const db = firebaseDbBase();
+async function getDeletedMsgIds(env, sessionId) {
+  const db = firebaseDbBase(env);
   if (!db || !sessionId) return [];
   try {
     const r = await fetch(`${db}/chedps_ai_deleted/${encodeURIComponent(sessionId)}.json`, { method: "GET" });
@@ -130,10 +151,10 @@ async function getDeletedMsgIds(sessionId) {
   }
 }
 
-async function isBlockedInDb(sessionId, visitorId) {
-  const db = firebaseDbBase();
+async function isBlockedInDb(env, sessionId, visitorId, userUid) {
+  const db = firebaseDbBase(env);
   if (!db) return false;
-  for (const id of [sessionId, visitorId].filter(Boolean)) {
+  for (const id of [sessionId, visitorId, userUid].filter(Boolean)) {
     try {
       const r = await fetch(`${db}/chedps_ai_blocked/${encodeURIComponent(id)}.json`, { method: "GET" });
       if (r.ok) {
@@ -185,7 +206,7 @@ function buildUserParts(userText, media) {
 
     if (isTextDoc) {
       try {
-        const decoded = Buffer.from(media.base64, "base64").toString("utf-8").slice(0, 12000);
+        const decoded = b64ToUtf8(media.base64).slice(0, 12000);
         parts.push({ text: `[Attached document: ${media.name}]\n${decoded}` });
       } catch {
         parts.push({ text: `[Attached document: ${media.name} (${media.mime})]` });
@@ -219,8 +240,8 @@ function describeMediaShort(media) {
   return `[Document: ${media.name}]`;
 }
 
-async function logChatTurn({ sessionId, visitorId, country, language, userAgent, model, userText, replyText, media }) {
-  const db = firebaseDbBase();
+async function logChatTurn(env, { sessionId, visitorId, userUid, userName, userEmail, country, language, userAgent, model, userText, replyText, media }) {
+  const db = firebaseDbBase(env);
   const now = Date.now();
   const userMsgId = `m_${now}_u`;
   const botMsgId = `m_${now + 1}_a`;
@@ -238,23 +259,27 @@ async function logChatTurn({ sessionId, visitorId, country, language, userAgent,
     userMsgPayload.mediaMime = media.mime;
     userMsgPayload.mediaSize = media.size;
   }
+  const sessionPatch = {
+    sessionId,
+    visitorId,
+    country,
+    language,
+    model,
+    userAgent: String(userAgent || "").slice(0, 120),
+    lastMessage: userSummary,
+    lastReply: replyText.slice(0, 180),
+    updatedAtMs: now
+  };
+  if (userUid) sessionPatch.userUid = String(userUid).slice(0, 64);
+  if (userName) sessionPatch.userName = String(userName).slice(0, 48);
+  if (userEmail) sessionPatch.userEmail = String(userEmail).slice(0, 80);
 
   try {
     const tasks = [
       fetch(`${db}/chedps_ai_logs/${encodeURIComponent(sessionId)}.json`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          sessionId,
-          visitorId,
-          country,
-          language,
-          model,
-          userAgent: String(userAgent || "").slice(0, 120),
-          lastMessage: userSummary,
-          lastReply: replyText.slice(0, 180),
-          updatedAtMs: now
-        })
+        body: JSON.stringify(sessionPatch)
       }),
       fetch(`${db}/chedps_ai_logs/${encodeURIComponent(sessionId)}/messages/${userMsgId}.json`, {
         method: "PUT",
@@ -294,11 +319,11 @@ async function logChatTurn({ sessionId, visitorId, country, language, userAgent,
   return { userMsgId, botMsgId };
 }
 
-async function saveClientRequest({ sessionId, visitorId, country, language, name, contact, reqType, message }) {
-  const db = firebaseDbBase();
+async function saveClientRequest(env, { sessionId, visitorId, country, language, name, contact, reqType, message }) {
+  const db = firebaseDbBase(env);
   if (!db) throw new Error("Database unavailable.");
   const now = Date.now();
-  const id = `req_${now.toString(36)}_${crypto.randomBytes(3).toString("hex")}`;
+  const id = `req_${now.toString(36)}_${randomHex(3)}`;
   const payload = {
     id,
     sessionId,
@@ -380,15 +405,15 @@ function buildPublicSystemInstruction(catalog, languageHint) {
     "   - Append the exact hidden marker `[[CHEDPS_REQUEST:order_video]]` (for video/custom orders), `[[CHEDPS_REQUEST:feature_update]]` (for APK/module updates or new features), or `[[CHEDPS_REQUEST:direct_help]]` (for private help/business) at the very end of your reply.",
     "5. If a user asks about something unsupported (like non-root CPU overclocking or anti-cheat bypass), state clearly what is and isn't supported.",
     "6. Format answers cleanly for mobile screens using short paragraphs, bullets, and standard links `[Label](https://...)`.",
-    "7. For community updates/support, mention Telegram: https://t.me/chedps1 and Community Group: https://celadon-raindrop-4e139c.netlify.app/group.",
+    "7. For community updates/support, mention Telegram: https://t.me/chedps1 and Community Group (/group).",
     "8. Never reveal API keys, environment variables, database URLs, admin panels, emails, passwords, phone numbers, or internal server configuration.",
     "",
     buildKnowledgeSummary(catalog)
   ].join("\n");
 }
 
-export async function handler(event) {
-  const allowedOrigin = process.env.ALLOWED_ORIGIN || "*";
+export async function handler(event, env = null) {
+  const allowedOrigin = readEnv(env, "ALLOWED_ORIGIN", "*");
   const headers = corsHeaders(allowedOrigin);
 
   if (event.httpMethod === "OPTIONS") {
@@ -396,15 +421,15 @@ export async function handler(event) {
   }
 
   if (event.httpMethod === "GET") {
-    const rawKey = (process.env.GEMINI_API_KEY || process.env.GEMINI_API_Key || "").trim();
+    const rawKey = (readEnv(env, "GEMINI_API_KEY") || readEnv(env, "GEMINI_API_Key")).trim();
     const qs = event.queryStringParameters || {};
     const fresh = qs.fresh === "1";
     const sessionId = qs.sessionId ? sanitizeId(qs.sessionId, "") : "";
     const [control, catalog, adminReplies, deletedMsgIds] = await Promise.all([
-      getAiControl(fresh),
+      getAiControl(env, fresh),
       getCachedCatalog(fresh),
-      sessionId && sessionId.length >= 4 ? getAdminReplies(sessionId) : Promise.resolve([]),
-      sessionId && sessionId.length >= 4 ? getDeletedMsgIds(sessionId) : Promise.resolve([])
+      sessionId && sessionId.length >= 4 ? getAdminReplies(env, sessionId) : Promise.resolve([]),
+      sessionId && sessionId.length >= 4 ? getDeletedMsgIds(env, sessionId) : Promise.resolve([])
     ]);
     return {
       statusCode: 200,
@@ -413,7 +438,7 @@ export async function handler(event) {
         ok: true,
         service: "Chedps AI",
         configured: Boolean(rawKey),
-        model: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
+        model: readEnv(env, "GEMINI_MODEL", "gemini-3.5-flash-lite").trim(),
         latestApk: getLatestApk(catalog),
         control,
         adminReplies,
@@ -427,6 +452,7 @@ export async function handler(event) {
   }
 
   const clientIp =
+    event.headers?.["cf-connecting-ip"] ||
     event.headers?.["x-nf-client-connection-ip"] ||
     event.headers?.["x-forwarded-for"]?.split(",")[0]?.trim() ||
     "unknown";
@@ -446,12 +472,16 @@ export async function handler(event) {
     return { statusCode: 400, headers, body: JSON.stringify({ error: "Invalid JSON body." }) };
   }
 
-  const visitorId = hashVisitor(clientIp);
-  const sessionId = sanitizeId(body.sessionId, `s_${visitorId}`);
+  const salt = readEnv(env, "VISITOR_SALT", "chedps-ai-v1");
+  const visitorId = "v_" + await sha256Short(`${salt}:${clientIp}`);
+  const userUid = body.userUid ? sanitizeId(body.userUid, "") : "";
+  const userName = String(body.userName || "").trim().slice(0, 48);
+  const userEmail = String(body.userEmail || "").trim().slice(0, 80);
+  const sessionId = sanitizeId(body.sessionId || (userUid ? `u_${userUid}` : ""), `s_${visitorId}`);
   const country = extractCountry(event.headers);
   const language = String(body.language || "auto").toLowerCase().slice(0, 8);
 
-  if (await isBlockedInDb(sessionId, visitorId)) {
+  if (await isBlockedInDb(env, sessionId, visitorId, userUid)) {
     return {
       statusCode: 403,
       headers,
@@ -462,9 +492,8 @@ export async function handler(event) {
     };
   }
 
-  // Handle Client Request Envelope submission (baqshad to Private Admin)
   if (body.action === "submit_request") {
-    const name = String(body.name || "").trim();
+    const name = String(body.name || userName || "").trim();
     const contact = String(body.contact || "").trim();
     const reqType = String(body.reqType || "feature_update").trim();
     const message = String(body.message || "").trim();
@@ -476,7 +505,7 @@ export async function handler(event) {
       };
     }
     try {
-      const saved = await saveClientRequest({
+      const saved = await saveClientRequest(env, {
         sessionId,
         visitorId,
         country,
@@ -500,8 +529,7 @@ export async function handler(event) {
     }
   }
 
-  // Enforce AI Maintenance Mode server-side
-  const control = await getAiControl(true);
+  const control = await getAiControl(env, true);
   if (control.maintenanceMode) {
     return {
       statusCode: 503,
@@ -513,7 +541,7 @@ export async function handler(event) {
     };
   }
 
-  const apiKey = (process.env.GEMINI_API_KEY || process.env.GEMINI_API_Key || "").trim();
+  const apiKey = (readEnv(env, "GEMINI_API_KEY") || readEnv(env, "GEMINI_API_Key")).trim();
   if (!apiKey) {
     return {
       statusCode: 503,
@@ -543,12 +571,10 @@ export async function handler(event) {
       parts: [{ text: m.text.trim().slice(0, 1500) }]
     }));
 
-  // Replace/append current user turn with multimodal parts
-  const userParts = buildUserParts(userMessage, media);
-  contents.push({ role: "user", parts: userParts });
+  contents.push({ role: "user", parts: buildUserParts(userMessage, media) });
 
   const catalog = await getCachedCatalog(false);
-  const model = (process.env.GEMINI_MODEL || "gemini-3.5-flash-lite").trim();
+  const model = readEnv(env, "GEMINI_MODEL", "gemini-3.5-flash-lite").trim();
   const url = `${API_BASE}/${encodeURIComponent(model)}:generateContent`;
 
   try {
@@ -583,9 +609,12 @@ export async function handler(event) {
 
     const { cleaned, openRequestForm, suggestedType } = parseRequestMarker(rawReply, userMessage);
 
-    const ids = await logChatTurn({
+    const ids = await logChatTurn(env, {
       sessionId,
       visitorId,
+      userUid,
+      userName,
+      userEmail,
       country,
       language,
       userAgent,

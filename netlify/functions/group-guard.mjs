@@ -1,5 +1,3 @@
-import crypto from "node:crypto";
-
 const API_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
 const DEFAULT_FB_DB = "https://chedps-x-tweaks-default-rtdb.firebaseio.com";
 const RATE_WINDOW_MS = 10_000;
@@ -7,6 +5,27 @@ const RATE_MAX_REQ = 4;
 const MAX_MEDIA_GUARD_CHARS = 3_800_000;
 
 const rateBuckets = new Map();
+
+function readEnv(env, key, fallback = "") {
+  if (env && env[key] !== undefined && env[key] !== null) return String(env[key]);
+  if (typeof process !== "undefined" && process.env && process.env[key] !== undefined) {
+    return String(process.env[key]);
+  }
+  return fallback;
+}
+
+function b64ToUtf8(b64) {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+  return new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+}
+
+function randomHex(byteLen = 3) {
+  const arr = new Uint8Array(byteLen);
+  crypto.getRandomValues(arr);
+  return Array.from(arr, (b) => b.toString(16).padStart(2, "0")).join("");
+}
 
 function corsHeaders(origin = "*") {
   return {
@@ -29,11 +48,10 @@ function checkRate(key) {
   return true;
 }
 
-function firebaseDbBase() {
-  return String(process.env.FIREBASE_DB_URL || DEFAULT_FB_DB).trim().replace(/\/+$/, "");
+function firebaseDbBase(env) {
+  return readEnv(env, "FIREBASE_DB_URL", DEFAULT_FB_DB).trim().replace(/\/+$/, "");
 }
 
-// Fast baseline filter for obvious abuse, explicit/NSFW keywords, and spam links.
 const LOCAL_BLOCK_PATTERNS = [
   /\b(fuck|motherfucker|bitch|asshole|cunt|nigger|faggot|slut|whore|porn|xxx|nudes?|hentai|onlyfans|sexvideo|rape)\b/i,
   /\b(wasmo|qaawan|sharmuuto|dhillo|futada|guska|siilka|xishoodla)\b/i,
@@ -78,10 +96,10 @@ function normalizeMedia(raw) {
   return { type, name, mime, base64: parsed.base64 };
 }
 
-async function saveFlag(payload) {
-  const db = firebaseDbBase();
+async function saveFlag(env, payload) {
+  const db = firebaseDbBase(env);
   if (!db) return;
-  const id = `flg_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
+  const id = `flg_${Date.now()}_${randomHex(3)}`;
   const flag = {
     id,
     uid: String(payload.uid || "").slice(0, 64),
@@ -102,8 +120,8 @@ async function saveFlag(payload) {
   }
 }
 
-async function runGeminiGuard({ text, media, apiKey }) {
-  const model = (process.env.GEMINI_MODEL || "gemini-3.5-flash-lite").trim();
+async function runGeminiGuard(env, { text, media, apiKey }) {
+  const model = readEnv(env, "GEMINI_MODEL", "gemini-3.5-flash-lite").trim();
   const url = `${API_BASE}/${encodeURIComponent(model)}:generateContent`;
   const parts = [
     {
@@ -144,7 +162,7 @@ async function runGeminiGuard({ text, media, apiKey }) {
       parts.push({ text: `ATTACHED ${media.type.toUpperCase()}: ${media.name}` });
     } else if (isTextDoc) {
       try {
-        const snippet = Buffer.from(media.base64, "base64").toString("utf-8").slice(0, 2500);
+        const snippet = b64ToUtf8(media.base64).slice(0, 2500);
         parts.push({ text: `ATTACHED DOCUMENT (${media.name}):\n"""\n${snippet}\n"""` });
       } catch {
         parts.push({ text: `ATTACHED DOCUMENT: ${media.name}` });
@@ -192,7 +210,7 @@ async function runGeminiGuard({ text, media, apiKey }) {
   return null;
 }
 
-export async function handler(event) {
+export async function handler(event, env = null) {
   const headers = corsHeaders("*");
   if (event.httpMethod === "OPTIONS") {
     return { statusCode: 204, headers, body: "" };
@@ -215,6 +233,7 @@ export async function handler(event) {
   const media = normalizeMedia(body.media);
   const mediaLabel = media ? `[${media.type}: ${media.name}]` : "";
   const ip =
+    event.headers?.["cf-connecting-ip"] ||
     event.headers?.["x-nf-client-connection-ip"] ||
     (event.headers?.["x-forwarded-for"] || "").split(",")[0].trim() ||
     "unknown";
@@ -237,10 +256,9 @@ export async function handler(event) {
     return { statusCode: 400, headers, body: JSON.stringify({ allow: false, reason: "Message too long (max 1200 characters)." }) };
   }
 
-  // Validate ban state directly from RTDB
   if (uid) {
     try {
-      const banResp = await fetch(`${firebaseDbBase()}/chedps_group_bans/${encodeURIComponent(uid)}.json`);
+      const banResp = await fetch(`${firebaseDbBase(env)}/chedps_group_bans/${encodeURIComponent(uid)}.json`);
       if (banResp.ok) {
         const banVal = await banResp.json();
         if (banVal === true || (banVal && banVal.banned === true)) {
@@ -256,10 +274,9 @@ export async function handler(event) {
     }
   }
 
-  // 1. Fast local filter on text + filename
   const localHit = quickLocalCheck(text, media?.name || "");
   if (localHit.hit) {
-    await saveFlag({ uid, authorName, text, mediaLabel, reason: localHit.reason, severity: localHit.severity });
+    await saveFlag(env, { uid, authorName, text, mediaLabel, reason: localHit.reason, severity: localHit.severity });
     return {
       statusCode: 200,
       headers,
@@ -267,13 +284,12 @@ export async function handler(event) {
     };
   }
 
-  // 2. Gemini AI contextual & multimodal safety check (scans images, voice, video, docs, text)
-  const apiKey = (process.env.GEMINI_API_KEY || process.env.GEMINI_API_Key || "").trim();
+  const apiKey = (readEnv(env, "GEMINI_API_KEY") || readEnv(env, "GEMINI_API_Key")).trim();
   if (apiKey && (text.length >= 4 || media)) {
     try {
-      const verdict = await runGeminiGuard({ text, media, apiKey });
+      const verdict = await runGeminiGuard(env, { text, media, apiKey });
       if (verdict && verdict.allow === false) {
-        await saveFlag({ uid, authorName, text, mediaLabel, reason: verdict.reason || "Flagged by AI Guard", severity: verdict.severity });
+        await saveFlag(env, { uid, authorName, text, mediaLabel, reason: verdict.reason || "Flagged by AI Guard", severity: verdict.severity });
         return {
           statusCode: 200,
           headers,
