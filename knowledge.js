@@ -7,7 +7,7 @@ export const CHEDPS_PROFILE = {
   channels: {
     telegram: "https://t.me/chedps1",
     discussion: "https://t.me/tiktokchedps",
-    group: "https://celadon-raindrop-4e139c.netlify.app/group",
+    group: "https://chedps-ai.zaiidenzo.workers.dev/group/",
     github: "https://github.com/huskaa7",
     tiktok: "https://tiktok.com/@chedps",
     youtube: "https://youtube.com/@chedps"
@@ -15,16 +15,16 @@ export const CHEDPS_PROFILE = {
   apk: {
     name: "ChedpsXTweaks",
     packageId: "com.chedps.xtweaks",
-    version: "1.0.2",
-    versionCode: 102,
+    version: "1.0.3",
+    versionCode: 103,
     minAndroid: "Android 7.0 (API 24)",
     targetCompatibility: "Android 7 – 17 (API 24 – 37+)",
-    sizeBytes: 2510283,
+    sizeBytes: 2510279,
     sizeLabel: "2.4 MB",
-    sha256: "f15cf81cd0db7c1e23b396e80f8591f5777e2867b341f14b47dc234ac6fb0cdb",
+    sha256: "fa01a0da69b008e202ac92d652b19c14ca5b0def8e8810d3ddf125a78515bf03",
     repoUrl: "https://github.com/huskaa7/Chedps-X-tweaks",
-    releaseUrl: "https://github.com/huskaa7/Chedps-X-tweaks/releases/tag/v1.0.2",
-    downloadUrl: "https://github.com/huskaa7/Chedps-X-tweaks/releases/download/v1.0.2/ChedpsXTweaks-v1.0.2.apk",
+    releaseUrl: "https://github.com/huskaa7/Chedps-X-tweaks/releases/tag/v1.0.3",
+    downloadUrl: "https://github.com/huskaa7/Chedps-X-tweaks/releases/download/v1.0.3/ChedpsXTweaks-v1.0.3.apk",
     summary:
       "Universal standalone Kotlin + Jetpack Compose gaming optimization APK (Non-Root + Optional Shizuku + Optional Root). 50 tweaks (35 Non-Root + 15 Root), 76 Pro Suite controls, Ultra Cleaner, JSON Configs Export/Import, Installed Games Optimizer, Community Group shortcut, background notices, and 7 languages.",
     highlights: [
@@ -47,16 +47,16 @@ export const FALLBACK_GITHUB_REPOS = [
     url: "https://github.com/huskaa7/Chedps-X-tweaks",
     description: CHEDPS_PROFILE.apk.summary,
     stars: 2,
-    updatedAt: "2026-12-29",
+    updatedAt: "2026-12-30",
     latestRelease: {
-      tag: "v1.0.2",
-      name: "ChedpsXTweaks v1.0.2",
+      tag: "v1.0.3",
+      name: "ChedpsXTweaks v1.0.3",
       url: CHEDPS_PROFILE.apk.releaseUrl,
-      publishedAt: "2026-12-28",
+      publishedAt: "2026-12-30",
       body: "Ultra Cleaner, JSON Configs Export/Import, Community Group shortcut, High-Priority Background Notices, Installed Games Optimizer, and Private DNS fix.",
       assets: [
         {
-          name: "ChedpsXTweaks-v1.0.2.apk",
+          name: "ChedpsXTweaks-v1.0.3.apk",
           url: CHEDPS_PROFILE.apk.downloadUrl,
           size: CHEDPS_PROFILE.apk.sizeBytes,
           sha256: CHEDPS_PROFILE.apk.sha256
@@ -250,7 +250,7 @@ export async function fetchLiveChedpsCatalog(fetchImpl = fetch) {
   try {
     const resp = await fetchImpl(
       `https://api.github.com/users/${CHEDPS_PROFILE.githubUser}/repos?per_page=100&sort=updated`,
-      { headers: { Accept: "application/vnd.github+json" } }
+      { headers: { Accept: "application/vnd.github+json", "User-Agent": "Chedps-AI-Worker/1.0" } }
     );
     if (!resp.ok) throw new Error(`GitHub HTTP ${resp.status}`);
     const repos = await resp.json();
@@ -271,7 +271,7 @@ export async function fetchLiveChedpsCatalog(fetchImpl = fetch) {
         try {
           const relResp = await fetchImpl(
             `https://api.github.com/repos/${CHEDPS_PROFILE.githubUser}/${encodeURIComponent(r.name)}/releases/latest`,
-            { headers: { Accept: "application/vnd.github+json" } }
+            { headers: { Accept: "application/vnd.github+json", "User-Agent": "Chedps-AI-Worker/1.0" } }
           );
           if (relResp.ok) {
             const rel = await relResp.json();
